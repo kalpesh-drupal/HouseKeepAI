@@ -47,6 +47,21 @@ enum CleaningStatus {
   INSPECTION_FAILED
 }
 
+enum PublicAreaStatus {
+  DIRTY
+  CLEANING
+  CLEAN
+}
+
+enum PublicAreaKind {
+  POOL
+  PUBLIC_BATHROOM
+  GUEST_LAUNDRY
+  HALLWAY
+  STAIRWAY
+  ELEVATOR
+}
+
 enum CleaningOutcome {
   CLEAN
   READY_TO_INSPECT
@@ -167,6 +182,9 @@ model Hotel {
   pmsWriteJobs       PmsWriteJob[]
   roomDaySnapshots   RoomDaySnapshot[]
   cleaningSessions   CleaningSession[]
+  publicAreas        PublicArea[]
+  publicAreaDaySnapshots PublicAreaDaySnapshot[]
+  publicAreaCleaningSessions PublicAreaCleaningSession[]
 }
 
 model User {
@@ -190,6 +208,8 @@ model User {
   foundItems         LostFoundItem[]     @relation("FoundBy")
   assignedRequests   GuestRequest[]      @relation("AssignedRequests")
   cleaningSessions   CleaningSession[]   @relation("CleaningSessions")
+  assignedPublicAreas PublicArea[]       @relation("AssignedPublicAreaHousekeeper")
+  publicAreaCleaningSessions PublicAreaCleaningSession[] @relation("PublicAreaCleaningSessions")
   pushSubscriptions  PushSubscription[]
   passwordResetRequests PasswordResetRequest[]
 
@@ -573,6 +593,77 @@ model RoomDaySnapshot {
   @@unique([roomId, businessDate])
   @@index([hotelId, businessDate])
   @@index([hotelId, housekeeperId, businessDate])
+}
+
+/// Lobby, pool, hallways, and other shared spaces — not from the PMS.
+model PublicArea {
+  id                String           @id @default(cuid())
+  hotelId           String
+  name              String
+  kind              PublicAreaKind
+  sortOrder         Int              @default(0)
+  status            PublicAreaStatus @default(DIRTY)
+  housekeeperId     String?
+  estimatedMinutes  Int              @default(20)
+  priority          Int              @default(0)
+  cleaningStartedAt DateTime?
+  notes             String?
+  active            Boolean          @default(true)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  hotel            Hotel                     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  housekeeper      User?                     @relation("AssignedPublicAreaHousekeeper", fields: [housekeeperId], references: [id])
+  daySnapshots     PublicAreaDaySnapshot[]
+  cleaningSessions PublicAreaCleaningSession[]
+
+  @@unique([hotelId, kind, name])
+  @@index([hotelId, active, sortOrder])
+  @@index([hotelId, housekeeperId])
+}
+
+model PublicAreaDaySnapshot {
+  id              String           @id @default(cuid())
+  hotelId         String
+  publicAreaId    String
+  name            String
+  kind            PublicAreaKind
+  businessDate    DateTime
+  status          PublicAreaStatus
+  housekeeperId   String?
+  housekeeperName String?
+  notes           String?
+  createdAt       DateTime         @default(now())
+
+  hotel      Hotel      @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  publicArea PublicArea @relation(fields: [publicAreaId], references: [id], onDelete: Cascade)
+
+  @@unique([publicAreaId, businessDate])
+  @@index([hotelId, businessDate])
+  @@index([hotelId, housekeeperId, businessDate])
+}
+
+model PublicAreaCleaningSession {
+  id              String            @id @default(cuid())
+  hotelId         String
+  publicAreaId    String
+  name            String
+  housekeeperId   String?
+  housekeeperName String?
+  businessDate    DateTime
+  startedAt       DateTime
+  finishedAt      DateTime?
+  durationSeconds Int?
+  outcome         CleaningOutcome?
+  createdAt       DateTime          @default(now())
+
+  hotel       Hotel      @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  publicArea  PublicArea @relation(fields: [publicAreaId], references: [id], onDelete: Cascade)
+  housekeeper User?      @relation("PublicAreaCleaningSessions", fields: [housekeeperId], references: [id], onDelete: SetNull)
+
+  @@index([hotelId, businessDate])
+  @@index([hotelId, housekeeperId, businessDate])
+  @@index([publicAreaId, finishedAt])
 }
 
 /// One housekeeper clean, from start to finish, kept for day, month, and year reports.

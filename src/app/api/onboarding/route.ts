@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { RoomStatus, CleaningStatus, UserRole } from "@prisma/client";
 import { DEFAULT_CHECKLIST_ITEMS } from "@/lib/utils";
+import { ensureDefaultPublicAreas } from "@/lib/public-areas";
 import { getReportPms } from "@/lib/pms/report-catalog";
 
 export async function POST(req: NextRequest) {
@@ -123,6 +124,8 @@ export async function POST(req: NextRequest) {
       },
     ],
   });
+
+  await ensureDefaultPublicAreas(hotel.id);
 
   return NextResponse.json({
     success: true,

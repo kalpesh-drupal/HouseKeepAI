@@ -7,6 +7,7 @@ import { GUEST_STAY_CONFIG, ROOM_STATUS_CONFIG } from "@/lib/utils";
 import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsRoomLabel, pmsStatusLabel, type PortalPms } from "@/lib/pms/pms-labels";
 import { formatDuration } from "@/lib/business-day";
+import { PUBLIC_AREA_STATUS_CONFIG } from "@/lib/public-areas";
 import Link from "next/link";
 
 type Period = "day" | "month" | "year";
@@ -68,6 +69,14 @@ export default async function ReportsPage({
       Date: row.date,
       Name: row.roomNumber,
       Detail: `${statusLabel(row.status, pmsProvider, row.guestStatus)} / ${guestLabel(row.guestStatus)}${row.doNotDisturb ? " / DND" : ""}`,
+      Minutes: "",
+      Average: row.housekeeperName || "",
+    })),
+    ...data.publicAreaRows.map((row) => ({
+      Type: "Public area",
+      Date: row.date,
+      Name: row.name,
+      Detail: PUBLIC_AREA_STATUS_CONFIG[row.status as keyof typeof PUBLIC_AREA_STATUS_CONFIG]?.label ?? row.status,
       Minutes: "",
       Average: row.housekeeperName || "",
     })),
@@ -209,6 +218,44 @@ export default async function ReportsPage({
                         {row.doNotDisturb ? " · DND" : ""}
                       </td>
                       <td className="py-2 pr-4">{guestLabel(row.guestStatus)}</td>
+                      <td className="py-2 pr-4">{row.housekeeperName || "—"}</td>
+                      <td className="py-2 text-muted-foreground">{row.notes || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {period === "day" && (
+        <div className="rounded-2xl border border-border bg-card p-6">
+          <h2 className="mb-1 font-semibold">Public areas</h2>
+          <p className="mb-4 text-sm text-muted-foreground">
+            Pool, bathrooms, laundry, hallways, stairways, and elevator — who cleaned them that day.
+          </p>
+          {data.publicAreaRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No public area record for this day.</p>
+          ) : (
+            <div className="max-h-[24rem] overflow-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-4 font-medium">Area</th>
+                    <th className="py-2 pr-4 font-medium">Status</th>
+                    <th className="py-2 pr-4 font-medium">Housekeeper</th>
+                    <th className="py-2 font-medium">Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.publicAreaRows.map((row) => (
+                    <tr key={`${row.date}-${row.name}`} className="border-t border-border">
+                      <td className="py-2 pr-4 font-medium">{row.name}</td>
+                      <td className="py-2 pr-4">
+                        {PUBLIC_AREA_STATUS_CONFIG[row.status as keyof typeof PUBLIC_AREA_STATUS_CONFIG]?.label ??
+                          row.status}
+                      </td>
                       <td className="py-2 pr-4">{row.housekeeperName || "—"}</td>
                       <td className="py-2 text-muted-foreground">{row.notes || "—"}</td>
                     </tr>

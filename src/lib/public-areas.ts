@@ -1,0 +1,153 @@
+import { CleaningOutcome, PublicAreaKind, PublicAreaStatus } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { businessDate } from "@/lib/business-day";
+
+export const DEFAULT_PUBLIC_AREAS: Array<{
+  kind: PublicAreaKind;
+  name: string;
+  sortOrder: number;
+  estimatedMinutes: number;
+}> = [
+  { kind: PublicAreaKind.POOL, name: "Pool", sortOrder: 10, estimatedMinutes: 30 },
+  { kind: PublicAreaKind.PUBLIC_BATHROOM, name: "Public bathroom", sortOrder: 20, estimatedMinutes: 20 },
+  { kind: PublicAreaKind.GUEST_LAUNDRY, name: "Guest laundry", sortOrder: 30, estimatedMinutes: 20 },
+  { kind: PublicAreaKind.HALLWAY, name: "Hallways", sortOrder: 40, estimatedMinutes: 25 },
+  { kind: PublicAreaKind.STAIRWAY, name: "Stairways", sortOrder: 50, estimatedMinutes: 20 },
+  { kind: PublicAreaKind.ELEVATOR, name: "Elevator", sortOrder: 60, estimatedMinutes: 15 },
+];
+
+export const PUBLIC_AREA_STATUS_CONFIG = {
+  DIRTY: { label: "Dirty", className: "bg-red-50 text-red-700" },
+  CLEANING: { label: "Cleaning", className: "bg-yellow-50 text-yellow-700" },
+  CLEAN: { label: "Clean", className: "bg-green-50 text-green-700" },
+} as const;
+
+/** Create the default public areas for a hotel if they are missing. */
+export async function ensureDefaultPublicAreas(hotelId: string) {
+  const existing = await prisma.publicArea.findMany({
+    where: { hotelId },
+    select: { kind: true, name: true },
+  });
+  const have = new Set(existing.map((row) => `${row.kind}:${row.name}`));
+  const missing = DEFAULT_PUBLIC_AREAS.filter((row) => !have.has(`${row.kind}:${row.name}`));
+  if (!missing.length) return;
+
+  await prisma.publicArea.createMany({
+    data: missing.map((row) => ({
+      hotelId,
+      kind: row.kind,
+      name: row.name,
+      sortOrder: row.sortOrder,
+      estimatedMinutes: row.estimatedMinutes,
+      status: PublicAreaStatus.DIRTY,
+    })),
+  });
+}
+
+export async function listPublicAreas(hotelId: string, housekeeperId?: string) {
+  await ensureDefaultPublicAreas(hotelId);
+  return prisma.publicArea.findMany({
+    where: {
+      hotelId,
+      active: true,
+      ...(housekeeperId ? { housekeeperId } : {}),
+    },
+    include: { housekeeper: { select: { id: true, name: true } } },
+    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  });
+}
+
+async function housekeeperName(housekeeperId: string | null | undefined) {
+  if (!housekeeperId) return null;
+  const user = await prisma.user.findUnique({
+    where: { id: housekeeperId },
+    select: { name: true },
+  });
+  return user?.name ?? null;
+}
+
+async function hotelZone(hotelId: string) {
+  const hotel = await prisma.hotel.findUnique({
+    where: { id: hotelId },
+    select: { timezone: true },
+  });
+  return hotel?.timezone;
+}
+
+export async function beginPublicAreaCleaning(input: {
+  hotelId: string;
+  publicAreaId: string;
+  name: string;
+  housekeeperId: string | null;
+}) {
+  const startedAt = new Date();
+  const open = await prisma.publicAreaCleaningSession.findMany({
+    where: { publicAreaId: input.publicAreaId, finishedAt: null },
+  });
+  for (const session of open) {
+    const durationSeconds = Math.max(0, Math.round((startedAt.getTime() - session.startedAt.getTime()) / 1000));
+    await prisma.publicAreaCleaningSession.updateMany({
+      where: { id: session.id, finishedAt: null },
+      data: { finishedAt: startedAt, durationSeconds, outcome: CleaningOutcome.RESTARTED },
+    });
+  }
+
+  await prisma.publicAreaCleaningSession.create({
+    data: {
+      hotelId: input.hotelId,
+      publicAreaId: input.publicAreaId,
+      name: input.name,
+      housekeeperId: input.housekeeperId,
+      housekeeperName: await housekeeperName(input.housekeeperId),
+      businessDate: businessDate(startedAt, await hotelZone(input.hotelId)),
+      startedAt,
+    },
+  });
+}
+
+export async function finishPublicAreaCleaning(input: {
+  hotelId: string;
+  publicAreaId: string;
+  name: string;
+  housekeeperId: string | null;
+  cleaningStartedAt: Date | null;
+}) {
+  const finishedAt = new Date();
+  const open = await prisma.publicAreaCleaningSession.findFirst({
+    where: { publicAreaId: input.publicAreaId, finishedAt: null },
+    orderBy: { startedAt: "desc" },
+  });
+
+  if (open) {
+    const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - open.startedAt.getTime()) / 1000));
+    const housekeeperId = open.housekeeperId ?? input.housekeeperId;
+    await prisma.publicAreaCleaningSession.updateMany({
+      where: { id: open.id, finishedAt: null },
+      data: {
+        finishedAt,
+        durationSeconds,
+        outcome: CleaningOutcome.CLEAN,
+        housekeeperId,
+        housekeeperName: open.housekeeperName ?? (await housekeeperName(housekeeperId)),
+      },
+    });
+    return;
+  }
+
+  if (!input.cleaningStartedAt) return;
+  const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - input.cleaningStartedAt.getTime()) / 1000));
+  await prisma.publicAreaCleaningSession.create({
+    data: {
+      hotelId: input.hotelId,
+      publicAreaId: input.publicAreaId,
+      name: input.name,
+      housekeeperId: input.housekeeperId,
+      housekeeperName: await housekeeperName(input.housekeeperId),
+      businessDate: businessDate(input.cleaningStartedAt, await hotelZone(input.hotelId)),
+      startedAt: input.cleaningStartedAt,
+      finishedAt,
+      durationSeconds,
+      outcome: CleaningOutcome.CLEAN,
+    },
+  });
+}

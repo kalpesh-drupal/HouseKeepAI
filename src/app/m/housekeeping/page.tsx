@@ -10,15 +10,18 @@ import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNotes } from "@/components/room-desk-notes";
 import { RoomDeskNoteFeed } from "@/components/room-desk-note-feed";
+import { PublicAreaWork } from "@/components/public-area-work";
+import { listPublicAreas } from "@/lib/public-areas";
 import { isDirtyForHousekeeping, isOnInspectionList } from "@/lib/mobile-routes";
 
 export default async function MobileHousekeepingPage() {
   const session = await requireAuth();
   const role = session.user.role;
-  const [loadedRooms, pmsProvider, deskNotes] = await Promise.all([
+  const [loadedRooms, pmsProvider, deskNotes, publicAreas] = await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, role),
     activePortalProvider(session.user.hotelId),
     getLatestRoomDeskNotes(session.user.hotelId),
+    listPublicAreas(session.user.hotelId),
   ]);
   const rooms = loadedRooms.filter((room) => {
     if (isOnInspectionList(room.status, room.cleaningStatus)) return false;
@@ -26,6 +29,12 @@ export default async function MobileHousekeepingPage() {
     if (role === "EXECUTIVE_HOUSEKEEPER") return isDirtyForHousekeeping(room.status, room.cleaningStatus);
     return true;
   });
+  const myPublicAreas =
+    role === "HOUSEKEEPER" || role === "INSPECTOR"
+      ? publicAreas.filter((area) => area.housekeeperId === session.user.id)
+      : role === "EXECUTIVE_HOUSEKEEPER"
+        ? publicAreas.filter((area) => area.status !== "CLEAN")
+        : publicAreas;
   const visibleNotes =
     role === "HOUSEKEEPER" || role === "INSPECTOR" || role === "EXECUTIVE_HOUSEKEEPER"
       ? deskNotes.filter((note) => rooms.some((room) => room.id === note.roomId))
@@ -66,9 +75,23 @@ export default async function MobileHousekeepingPage() {
 
       <RoomDeskNoteFeed notes={visibleNotes} poll />
 
+      <PublicAreaWork
+        areas={myPublicAreas.map((area) => ({
+          id: area.id,
+          name: area.name,
+          status: area.status,
+          estimatedMinutes: area.estimatedMinutes,
+          cleaningStartedAt: area.cleaningStartedAt,
+        }))}
+      />
+
       {rooms.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-          {role === "EXECUTIVE_HOUSEKEEPER" ? "No dirty rooms" : "No rooms assigned"}
+          {role === "EXECUTIVE_HOUSEKEEPER"
+            ? "No dirty rooms"
+            : myPublicAreas.length > 0
+              ? "No guest rooms assigned"
+              : "No rooms assigned"}
         </div>
       ) : (
         rooms.map((room) => {

@@ -389,8 +389,21 @@ export async function getReportData(
   const openKey = businessDateKey(openDate);
   const openInPeriod = businessDateKey(from) <= openKey && openKey < businessDateKey(to);
 
-  const [employees, snapshots, sessions, inspections, tickets, guestRequests, inventory, lostFound, laundry, liveRooms] =
-    await Promise.all([
+  const [
+    employees,
+    snapshots,
+    sessions,
+    publicSnapshots,
+    publicSessions,
+    inspections,
+    tickets,
+    guestRequests,
+    inventory,
+    lostFound,
+    laundry,
+    liveRooms,
+    livePublicAreas,
+  ] = await Promise.all([
       prisma.user.findMany({
         where: {
           hotelId,
@@ -409,6 +422,21 @@ export async function getReportData(
         orderBy: [{ businessDate: "asc" }, { roomNumber: "asc" }],
       }),
       prisma.cleaningSession.findMany({
+        where: {
+          hotelId,
+          businessDate: { gte: from, lt: to },
+          ...(employeeId ? { housekeeperId: employeeId } : {}),
+        },
+      }),
+      prisma.publicAreaDaySnapshot.findMany({
+        where: {
+          hotelId,
+          businessDate: { gte: from, lt: to },
+          ...(employeeId ? { housekeeperId: employeeId } : {}),
+        },
+        orderBy: [{ businessDate: "asc" }, { name: "asc" }],
+      }),
+      prisma.publicAreaCleaningSession.findMany({
         where: {
           hotelId,
           businessDate: { gte: from, lt: to },
@@ -452,6 +480,11 @@ export async function getReportData(
         include: { housekeeper: { select: { name: true } } },
         orderBy: { number: "asc" },
       }),
+      prisma.publicArea.findMany({
+        where: { hotelId, active: true, ...(employeeId ? { housekeeperId: employeeId } : {}) },
+        include: { housekeeper: { select: { name: true } } },
+        orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      }),
     ]);
 
   const savedOpen = snapshots.some((row) => businessDateKey(row.businessDate) === openKey);
@@ -464,6 +497,7 @@ export async function getReportData(
     doNotDisturb: row.doNotDisturb,
     notes: row.frontDeskNotes,
     saved: true,
+    kind: "room" as const,
   }));
   if (openInPeriod && !savedOpen) {
     for (const room of liveRooms) {
@@ -475,6 +509,31 @@ export async function getReportData(
         housekeeperName: room.housekeeper?.name ?? null,
         doNotDisturb: room.doNotDisturb,
         notes: room.frontDeskNotes,
+        saved: false,
+        kind: "room" as const,
+      });
+    }
+  }
+
+  const savedPublicOpen = publicSnapshots.some((row) => businessDateKey(row.businessDate) === openKey);
+  const publicAreaRecords = publicSnapshots.map((row) => ({
+    date: businessDateKey(row.businessDate),
+    name: row.name,
+    kind: row.kind,
+    status: row.status,
+    housekeeperName: row.housekeeperName,
+    notes: row.notes,
+    saved: true,
+  }));
+  if (openInPeriod && !savedPublicOpen) {
+    for (const area of livePublicAreas) {
+      publicAreaRecords.push({
+        date: openKey,
+        name: area.name,
+        kind: area.kind,
+        status: area.status,
+        housekeeperName: area.housekeeper?.name ?? null,
+        notes: area.notes,
         saved: false,
       });
     }
@@ -503,7 +562,7 @@ export async function getReportData(
     if (employeeId && employee.id !== employeeId) continue;
     ensureEmployee(employee.id, employee.name);
   }
-  for (const session of sessions) {
+  for (const session of [...sessions, ...publicSessions]) {
     const row = ensureEmployee(session.housekeeperId || "unassigned", session.housekeeperName || "Unassigned");
     if (session.outcome === CleaningOutcome.UNFINISHED) row.unfinished += 1;
     if (
@@ -516,7 +575,7 @@ export async function getReportData(
     }
   }
 
-  const finished = sessions.filter(
+  const finished = [...sessions, ...publicSessions].filter(
     (session) =>
       session.outcome &&
       FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
@@ -536,6 +595,7 @@ export async function getReportData(
     statusCounts: [...statusCounts.entries()].map(([status, count]) => ({ status, count })),
     roomCount: roomRecords.length,
     roomRows: period === "day" ? roomRecords : [],
+    publicAreaRows: period === "day" ? publicAreaRecords : [],
     employeeRows: [...employeeStats.values()]
       .map((row) => ({
         ...row,

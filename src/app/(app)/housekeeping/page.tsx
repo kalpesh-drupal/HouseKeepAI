@@ -13,12 +13,15 @@ import { RoomStayCue } from "@/components/room-stay-cue";
 import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNotes } from "@/components/room-desk-notes";
+import { PublicAreaAssignment } from "@/components/public-area-assignment";
+import { PublicAreaWork } from "@/components/public-area-work";
+import { listPublicAreas } from "@/lib/public-areas";
 
 export default async function HousekeepingPage() {
   const session = await requireAuth();
   const canAssign = canAssignHousekeepers(session.user.role);
   const canInspect = canInspectRooms(session.user.role);
-  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes] = await Promise.all([
+  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas] = await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, session.user.role),
     canAssign
       ? prisma.user.findMany({
@@ -30,11 +33,21 @@ export default async function HousekeepingPage() {
     canInspect ? getRoomsReadyToInspect(session.user.hotelId) : Promise.resolve([]),
     activePortalProvider(session.user.hotelId),
     getRoomDeskNotes(session.user.hotelId),
+    listPublicAreas(session.user.hotelId),
   ]);
   const myRooms =
     session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
       ? rooms
       : rooms.filter((room) => room.housekeeperId === session.user.id);
+  const myPublicAreas =
+    session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
+      ? publicAreas.filter((area) => area.housekeeperId === session.user.id)
+      : publicAreas.filter((area) => area.housekeeperId === session.user.id);
+  const housekeeperOptions = housekeepers.map((hk) => ({
+    id: hk.id,
+    name: hk.name,
+    label: cleaningStaffLabel(hk.name, hk.role),
+  }));
 
   return (
     <div className="space-y-6">
@@ -65,11 +78,22 @@ export default async function HousekeepingPage() {
             notes: room.frontDeskNotes,
             doNotDisturb: room.doNotDisturb,
           }))}
-          housekeepers={housekeepers.map((hk) => ({
-            id: hk.id,
-            name: hk.name,
-            label: cleaningStaffLabel(hk.name, hk.role),
+          housekeepers={housekeeperOptions}
+        />
+      )}
+
+      {canAssign && (
+        <PublicAreaAssignment
+          areas={publicAreas.map((area) => ({
+            id: area.id,
+            name: area.name,
+            kind: area.kind,
+            status: area.status,
+            housekeeperId: area.housekeeperId,
+            housekeeperName: area.housekeeper?.name ?? null,
+            estimatedMinutes: area.estimatedMinutes,
           }))}
+          housekeepers={housekeeperOptions}
         />
       )}
 
@@ -93,10 +117,22 @@ export default async function HousekeepingPage() {
         </section>
       )}
 
+      <PublicAreaWork
+        areas={myPublicAreas.map((area) => ({
+          id: area.id,
+          name: area.name,
+          status: area.status,
+          estimatedMinutes: area.estimatedMinutes,
+          cleaningStartedAt: area.cleaningStartedAt,
+        }))}
+      />
+
       {(session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR" || (isCleaningStaff(session.user.role) && myRooms.length > 0)) && (
         myRooms.length === 0 ? (
           <div className="rounded-2xl border border-border bg-card p-12 text-center">
-            <p className="text-muted-foreground">No rooms assigned.</p>
+            <p className="text-muted-foreground">
+              {myPublicAreas.length > 0 ? "No guest rooms assigned." : "No rooms assigned."}
+            </p>
           </div>
         ) : (
         <div className="space-y-6">
