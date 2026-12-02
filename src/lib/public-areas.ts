@@ -11,9 +11,25 @@ export const DEFAULT_PUBLIC_AREAS: Array<{
   { kind: PublicAreaKind.POOL, name: "Pool", sortOrder: 10, estimatedMinutes: 30 },
   { kind: PublicAreaKind.PUBLIC_BATHROOM, name: "Public bathroom", sortOrder: 20, estimatedMinutes: 20 },
   { kind: PublicAreaKind.GUEST_LAUNDRY, name: "Guest laundry", sortOrder: 30, estimatedMinutes: 20 },
-  { kind: PublicAreaKind.HALLWAY, name: "Hallways", sortOrder: 40, estimatedMinutes: 25 },
-  { kind: PublicAreaKind.STAIRWAY, name: "Stairways", sortOrder: 50, estimatedMinutes: 20 },
+  { kind: PublicAreaKind.HALLWAY, name: "Hallway 1", sortOrder: 40, estimatedMinutes: 25 },
+  { kind: PublicAreaKind.HALLWAY, name: "Hallway 2", sortOrder: 41, estimatedMinutes: 25 },
+  { kind: PublicAreaKind.HALLWAY, name: "Hallway 3", sortOrder: 42, estimatedMinutes: 25 },
+  { kind: PublicAreaKind.STAIRWAY, name: "Stairway 1", sortOrder: 50, estimatedMinutes: 20 },
+  { kind: PublicAreaKind.STAIRWAY, name: "Stairway 2", sortOrder: 51, estimatedMinutes: 20 },
   { kind: PublicAreaKind.ELEVATOR, name: "Elevator", sortOrder: 60, estimatedMinutes: 15 },
+];
+
+/** Legacy single areas replaced by numbered Hallway / Stairway rows. */
+const LEGACY_PUBLIC_AREA_NAMES = ["Hallways", "Stairways"] as const;
+
+export const PUBLIC_AREA_KIND_OPTIONS: Array<{ value: PublicAreaKind; label: string }> = [
+  { value: PublicAreaKind.POOL, label: "Pool" },
+  { value: PublicAreaKind.PUBLIC_BATHROOM, label: "Public bathroom" },
+  { value: PublicAreaKind.GUEST_LAUNDRY, label: "Guest laundry" },
+  { value: PublicAreaKind.HALLWAY, label: "Hallway" },
+  { value: PublicAreaKind.STAIRWAY, label: "Stairway" },
+  { value: PublicAreaKind.ELEVATOR, label: "Elevator" },
+  { value: PublicAreaKind.OTHER, label: "Other" },
 ];
 
 export const PUBLIC_AREA_STATUS_CONFIG = {
@@ -22,8 +38,20 @@ export const PUBLIC_AREA_STATUS_CONFIG = {
   CLEAN: { label: "Clean", className: "bg-green-50 text-green-700" },
 } as const;
 
+const KIND_VALUES = new Set<string>(Object.values(PublicAreaKind));
+
+export function parsePublicAreaKind(value: unknown): PublicAreaKind | null {
+  const kind = String(value || "");
+  return KIND_VALUES.has(kind) ? (kind as PublicAreaKind) : null;
+}
+
 /** Create the default public areas for a hotel if they are missing. */
 export async function ensureDefaultPublicAreas(hotelId: string) {
+  await prisma.publicArea.updateMany({
+    where: { hotelId, name: { in: [...LEGACY_PUBLIC_AREA_NAMES] }, active: true },
+    data: { active: false, housekeeperId: null },
+  });
+
   const existing = await prisma.publicArea.findMany({
     where: { hotelId },
     select: { kind: true, name: true },
@@ -54,6 +82,74 @@ export async function listPublicAreas(hotelId: string, housekeeperId?: string) {
     },
     include: { housekeeper: { select: { id: true, name: true } } },
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+  });
+}
+
+export async function createPublicArea(input: {
+  hotelId: string;
+  name: string;
+  kind: PublicAreaKind;
+  estimatedMinutes?: number;
+}) {
+  const name = input.name.trim().replace(/\s+/g, " ");
+  if (!name) throw new Error("Name is required");
+  if (name.length > 80) throw new Error("Name is too long");
+
+  const estimatedMinutes = Math.min(
+    240,
+    Math.max(5, Math.round(input.estimatedMinutes ?? 20) || 20)
+  );
+
+  const maxSort = await prisma.publicArea.aggregate({
+    where: { hotelId: input.hotelId },
+    _max: { sortOrder: true },
+  });
+  const sortOrder = (maxSort._max.sortOrder ?? 0) + 10;
+
+  const existing = await prisma.publicArea.findFirst({
+    where: { hotelId: input.hotelId, kind: input.kind, name },
+  });
+  if (existing) {
+    if (existing.active) throw new Error("A public area with this name already exists");
+    return prisma.publicArea.update({
+      where: { id: existing.id },
+      data: {
+        active: true,
+        status: PublicAreaStatus.DIRTY,
+        housekeeperId: null,
+        cleaningStartedAt: null,
+        estimatedMinutes,
+        sortOrder,
+      },
+      include: { housekeeper: { select: { id: true, name: true } } },
+    });
+  }
+
+  return prisma.publicArea.create({
+    data: {
+      hotelId: input.hotelId,
+      kind: input.kind,
+      name,
+      sortOrder,
+      estimatedMinutes,
+      status: PublicAreaStatus.DIRTY,
+    },
+    include: { housekeeper: { select: { id: true, name: true } } },
+  });
+}
+
+export async function deactivatePublicArea(hotelId: string, publicAreaId: string) {
+  const area = await prisma.publicArea.findFirst({
+    where: { id: publicAreaId, hotelId, active: true },
+  });
+  if (!area) return null;
+  return prisma.publicArea.update({
+    where: { id: area.id },
+    data: {
+      active: false,
+      housekeeperId: null,
+      cleaningStartedAt: null,
+    },
   });
 }
 

@@ -60,6 +60,7 @@ enum PublicAreaKind {
   HALLWAY
   STAIRWAY
   ELEVATOR
+  OTHER
 }
 
 enum CleaningOutcome {

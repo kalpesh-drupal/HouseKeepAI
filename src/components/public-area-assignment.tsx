@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PublicAreaStatus } from "@prisma/client";
+import { PublicAreaKind, PublicAreaStatus } from "@prisma/client";
 import { cn } from "@/lib/utils";
-import { PUBLIC_AREA_STATUS_CONFIG } from "@/lib/public-areas";
+import { PUBLIC_AREA_KIND_OPTIONS, PUBLIC_AREA_STATUS_CONFIG } from "@/lib/public-areas";
 import { type HousekeeperOption } from "@/components/assign-housekeeper-select";
 
 type PublicAreaRow = {
@@ -41,6 +41,9 @@ export function PublicAreaAssignment({
   const [pendingHk, setPendingHk] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newKind, setNewKind] = useState<PublicAreaKind>(PublicAreaKind.OTHER);
+  const [newMinutes, setNewMinutes] = useState("20");
 
   useEffect(() => {
     setAreas(initialAreas);
@@ -96,6 +99,50 @@ export function PublicAreaAssignment({
     router.refresh();
   }
 
+  async function addArea() {
+    const name = newName.trim();
+    if (!name) {
+      setMessage("Enter a name for the public area.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    const res = await fetch("/api/public-areas", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name,
+        kind: newKind,
+        estimatedMinutes: Number(newMinutes) || 20,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setBusy(false);
+    if (!res.ok || !data.success) {
+      setMessage(data.error || "Could not add public area");
+      return;
+    }
+    const created = data.area;
+    setAreas((prev) => [
+      ...prev,
+      {
+        id: created.id,
+        name: created.name,
+        kind: created.kind,
+        status: created.status,
+        housekeeperId: created.housekeeperId ?? null,
+        housekeeperName: created.housekeeper?.name ?? null,
+        estimatedMinutes: created.estimatedMinutes,
+      },
+    ]);
+    setNewName("");
+    setNewKind(PublicAreaKind.OTHER);
+    setNewMinutes("20");
+    setFilter("all");
+    setMessage(`Added “${created.name}”.`);
+    router.refresh();
+  }
+
   async function markDirty(id: string) {
     setBusy(true);
     const res = await fetch(`/api/public-areas/${id}`, {
@@ -112,13 +159,85 @@ export function PublicAreaAssignment({
     router.refresh();
   }
 
+  async function removeArea(id: string, name: string) {
+    if (!window.confirm(`Remove “${name}” from this hotel’s public areas?`)) return;
+    setBusy(true);
+    setMessage(null);
+    const res = await fetch(`/api/public-areas/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "remove" }),
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setMessage("Could not remove this public area");
+      return;
+    }
+    setAreas((prev) => prev.filter((area) => area.id !== id));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setMessage(`Removed “${name}”.`);
+    router.refresh();
+  }
+
   return (
     <div className="space-y-4 rounded-2xl border border-border bg-card p-6">
       <div>
         <h2 className="font-semibold">Public areas</h2>
         <p className="text-sm text-muted-foreground">
-          Pool, bathrooms, laundry, hallways, stairways, and elevator — assign these like rooms. They are not from the PMS.
+          Add the shared spaces your hotel needs — pool, lobby, hallways, fitness, and more — then assign them like rooms.
+          They are not from the PMS.
         </p>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-2 rounded-xl border border-dashed border-border bg-muted/40 p-3">
+        <label className="flex min-w-[10rem] flex-1 flex-col gap-1 text-xs font-medium text-muted-foreground">
+          Name
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="e.g. Fitness center"
+            className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+            maxLength={80}
+          />
+        </label>
+        <label className="flex min-w-[9rem] flex-col gap-1 text-xs font-medium text-muted-foreground">
+          Type
+          <select
+            value={newKind}
+            onChange={(e) => setNewKind(e.target.value as PublicAreaKind)}
+            className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+          >
+            {PUBLIC_AREA_KIND_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex w-24 flex-col gap-1 text-xs font-medium text-muted-foreground">
+          Est. min
+          <input
+            type="number"
+            min={5}
+            max={240}
+            value={newMinutes}
+            onChange={(e) => setNewMinutes(e.target.value)}
+            className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={busy || !newName.trim()}
+          onClick={addArea}
+          className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+        >
+          Add public area
+        </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -224,16 +343,26 @@ export function PublicAreaAssignment({
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">{area.housekeeperName || "Unassigned"}</td>
                   <td className="px-3 py-2">
-                    {area.status === PublicAreaStatus.CLEAN && (
+                    <div className="flex flex-wrap gap-2">
+                      {area.status === PublicAreaStatus.CLEAN && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => markDirty(area.id)}
+                          className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                        >
+                          Mark dirty
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => markDirty(area.id)}
-                        className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                        onClick={() => removeArea(area.id, area.name)}
+                        className="rounded-lg border border-border px-2 py-1 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
                       >
-                        Mark dirty
+                        Remove
                       </button>
-                    )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -241,7 +370,7 @@ export function PublicAreaAssignment({
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">
-                  No public areas match this filter.
+                  No public areas match this filter. Add one above for your hotel.
                 </td>
               </tr>
             )}

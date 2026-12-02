@@ -4,7 +4,11 @@ import { PublicAreaStatus, UserRole } from "@prisma/client";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canAssignHousekeepers, CLEANING_STAFF_ROLES } from "@/lib/utils";
-import { beginPublicAreaCleaning, finishPublicAreaCleaning } from "@/lib/public-areas";
+import {
+  beginPublicAreaCleaning,
+  deactivatePublicArea,
+  finishPublicAreaCleaning,
+} from "@/lib/public-areas";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
@@ -109,6 +113,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       include: { housekeeper: { select: { id: true, name: true } } },
     });
     return NextResponse.json({ success: true, area: updated });
+  }
+
+  if (action === "remove") {
+    if (!canManage) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    const updated = await deactivatePublicArea(session.user.hotelId, area.id);
+    if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return NextResponse.json({ success: true });
   }
 
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });

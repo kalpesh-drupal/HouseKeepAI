@@ -3,7 +3,12 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canAssignHousekeepers, CLEANING_STAFF_ROLES } from "@/lib/utils";
-import { ensureDefaultPublicAreas, listPublicAreas } from "@/lib/public-areas";
+import {
+  createPublicArea,
+  ensureDefaultPublicAreas,
+  listPublicAreas,
+  parsePublicAreaKind,
+} from "@/lib/public-areas";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -11,6 +16,43 @@ export async function GET() {
 
   const areas = await listPublicAreas(session.user.hotelId);
   return NextResponse.json({ success: true, areas });
+}
+
+/** Create a custom public area for this hotel. */
+export async function PUT(req: NextRequest) {
+  const session = await getServerSession(authOptions);
+  if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!canAssignHousekeepers(session.user.role)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const kind = parsePublicAreaKind(body.kind);
+  const name = typeof body.name === "string" ? body.name : "";
+  const estimatedMinutes =
+    body.estimatedMinutes == null || body.estimatedMinutes === ""
+      ? undefined
+      : Number(body.estimatedMinutes);
+
+  if (!kind) {
+    return NextResponse.json({ error: "Choose a public area type" }, { status: 400 });
+  }
+  if (!name.trim()) {
+    return NextResponse.json({ error: "Enter a name for this public area" }, { status: 400 });
+  }
+
+  try {
+    const area = await createPublicArea({
+      hotelId: session.user.hotelId,
+      name,
+      kind,
+      estimatedMinutes: Number.isFinite(estimatedMinutes) ? estimatedMinutes : undefined,
+    });
+    return NextResponse.json({ success: true, area });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Could not add public area";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
 }
 
 /** Bulk assign (or unassign) public areas to a housekeeper. */
