@@ -151,6 +151,15 @@ export async function processPendingSkyTouchWrites(hotelId?: string) {
         selectorsJson: connection.portalSelectors,
         updates: rooms.map((roomNumber) => ({ roomNumber, condition: "READY" as const })),
       });
+      if (connection.id && result.rotatedPassword) {
+        await prisma.pmsConnection.update({
+          where: { id: connection.id },
+          data: { portalPasswordEnc: encryptSecret(result.rotatedPassword) },
+        });
+        console.info(
+          `[portal-write] SkyTouch portal password rotated automatically for connection=${connection.id}`
+        );
+      }
       return {
         rooms: result.rooms.map((r) => ({ roomNumber: r.roomNumber, ok: r.ok, error: r.error })),
         error: result.error,

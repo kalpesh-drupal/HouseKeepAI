@@ -1,7 +1,7 @@
 import path from "path";
-import { mkdir, readdir, rm } from "fs/promises";
+import { mkdir, readdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { randomUUID } from "crypto";
+import { randomBytes, randomUUID } from "crypto";
 import { housekeepingCheckOffToCsv } from "@/lib/pdf-hk";
 import type { PmsFlashStats } from "@/lib/pms/flash-stats";
 import { agentLog, agentStep, shortenAgentError } from "@/lib/pms/agent-log";
@@ -14,6 +14,11 @@ export type PortalSelectors = {
   reportsLink?: string;
   housekeepingLink?: string;
   downloadButton?: string;
+  /** Forced password-change form (~45-day expiry). Override when hotels differ. */
+  currentPassword?: string;
+  newPassword?: string;
+  confirmPassword?: string;
+  passwordChangeSubmit?: string;
 };
 
 export type PortalCollectResult = {
@@ -22,6 +27,8 @@ export type PortalCollectResult = {
   mime: string | null;
   flash: PmsFlashStats | null;
   boardError?: string;
+  /** Set when SkyTouch forced a password change and we rotated it. */
+  rotatedPassword?: string | null;
 };
 
 const DEFAULT_SELECTORS: Required<PortalSelectors> = {
@@ -35,6 +42,14 @@ const DEFAULT_SELECTORS: Required<PortalSelectors> = {
     'a:has-text("Housekeeping Center"), a:has-text("Housekeeping"), a:has-text("Check-off"), a:has-text("Check Off"), a:has-text("Housekeeping Check-off")',
   downloadButton:
     'button:has-text("Export"), button:has-text("Download"), a:has-text("Export"), a:has-text("Download"), button:has-text("PDF"), a:has-text("PDF"), input[value*="Export" i], input[value*="Download" i]',
+  currentPassword:
+    'input[name*="current" i][type="password"], input[id*="current" i][type="password"], input[name*="old" i][type="password"], input[id*="old" i][type="password"]',
+  newPassword:
+    'input[name*="new" i][type="password"], input[id*="new" i][type="password"], input[name*="password1" i], input[id*="password1" i]',
+  confirmPassword:
+    'input[name*="confirm" i][type="password"], input[id*="confirm" i][type="password"], input[name*="password2" i], input[id*="password2" i], input[name*="retype" i][type="password"]',
+  passwordChangeSubmit:
+    'button[type="submit"], input[type="submit"], button:has-text("Save"), button:has-text("Change"), button:has-text("Update"), button:has-text("Submit"), input[value*="Save" i], input[value*="Change" i], input[value*="Update" i], input[value*="Submit" i]',
 };
 
 function mergeSelectors(raw?: string | null): Required<PortalSelectors> {
@@ -159,6 +174,173 @@ async function clickLoginControl(page: import("playwright").Page, submitSelector
     login.click();
     return true;
   });
+}
+
+/** Meets common hotel PMS rules: length, upper, lower, digit, symbol. */
+export function generateSkyTouchPortalPassword() {
+  const core = randomBytes(9).toString("base64url").replace(/[^a-zA-Z0-9]/g, "x");
+  return `Hk!${core}9A`;
+}
+
+async function pageLooksLikePasswordChange(
+  page: import("playwright").Page,
+  selectors: Required<PortalSelectors>
+) {
+  const url = page.url().toLowerCase();
+  if (/resetpassword|changepassword|passwordchange|updatepassword|expiredpassword|forcepassword/i.test(url)) {
+    return true;
+  }
+
+  const body = ((await page.locator("body").innerText().catch(() => "")) || "").slice(0, 4000);
+  if (
+    /password\s+(has\s+)?expir|must\s+(be\s+)?change|change\s+your\s+password|reset\s+your\s+password|password\s+expired|update\s+your\s+password|password\s+has\s+expired|create\s+a\s+new\s+password/i.test(
+      body
+    )
+  ) {
+    return true;
+  }
+
+  const pwCount = await page.locator('input[type="password"]').count().catch(() => 0);
+  if (pwCount >= 2) {
+    const hasNew =
+      (await page.locator(selectors.newPassword).count().catch(() => 0)) > 0 ||
+      (await page.getByLabel(/new password/i).count().catch(() => 0)) > 0 ||
+      (await page.getByLabel(/confirm/i).count().catch(() => 0)) > 0;
+    const hasUsername =
+      (await page.locator(selectors.username).first().isVisible().catch(() => false)) === true;
+    // Change form usually has 2–3 password fields and no username; login has username + 1 password.
+    if (hasNew || (pwCount >= 3 && !hasUsername) || (pwCount >= 2 && !hasUsername)) return true;
+  }
+  return false;
+}
+
+async function dumpPasswordChangePageDiagnostics(page: import("playwright").Page, reason: string) {
+  const url = page.url();
+  const bodyText = ((await page.locator("body").innerText().catch(() => "")) || "").slice(0, 1500);
+  const html = await page.content().catch(() => "");
+  const dumpDir = path.join(process.cwd(), ".tmp");
+  const dumpPath = path.join(dumpDir, `skytouch-password-change-${Date.now()}.html`);
+  try {
+    await mkdir(dumpDir, { recursive: true });
+    await writeFile(
+      dumpPath,
+      `<!-- url=${url} reason=${reason} -->\n${html}`,
+      "utf8"
+    );
+    agentLog(
+      "step=password-change-dump",
+      `path=${dumpPath} url=${url} reason=${reason} body=${JSON.stringify(bodyText).slice(0, 500)}`
+    );
+  } catch (err) {
+    agentLog(
+      "step=password-change-dump",
+      `FAIL url=${url} reason=${reason} err=${err instanceof Error ? err.message : "write failed"} body=${JSON.stringify(bodyText).slice(0, 500)}`
+    );
+  }
+}
+
+/**
+ * When SkyTouch forces a password change (~45 days), set a new password and return it
+ * so HouseKeepAI can store it encrypted for the next login.
+ */
+async function completePasswordChangeIfPresent(
+  page: import("playwright").Page,
+  selectors: Required<PortalSelectors>,
+  currentPassword: string
+): Promise<string | null> {
+  if (!(await pageLooksLikePasswordChange(page, selectors))) return null;
+
+  agentLog("step=password-change", `detected url=${page.url()}`);
+  const newPassword = generateSkyTouchPortalPassword();
+  const passwordInputs = page.locator('input[type="password"]');
+  const count = await passwordInputs.count();
+
+  const current = page.locator(selectors.currentPassword).first();
+  const next = page.locator(selectors.newPassword).first();
+  const confirm = page.locator(selectors.confirmPassword).first();
+
+  try {
+    if ((await current.count()) > 0 && (await next.count()) > 0) {
+      await current.fill(currentPassword);
+      await next.fill(newPassword);
+      if ((await confirm.count()) > 0) await confirm.fill(newPassword);
+    } else if (count >= 3) {
+      await passwordInputs.nth(0).fill(currentPassword);
+      await passwordInputs.nth(1).fill(newPassword);
+      await passwordInputs.nth(2).fill(newPassword);
+    } else if (count === 2) {
+      // Some UIs only ask for new + confirm (current already authenticated).
+      await passwordInputs.nth(0).fill(newPassword);
+      await passwordInputs.nth(1).fill(newPassword);
+    } else {
+      await dumpPasswordChangePageDiagnostics(page, "form-not-recognized");
+      throw new Error(
+        "SkyTouch requires a password change, but the change form was not recognized. A page dump was saved under .tmp for selectors. Or set a new password in SkyTouch and save it on the HouseKeepAI PMS page. Optional portalSelectors: currentPassword, newPassword, confirmPassword, passwordChangeSubmit."
+      );
+    }
+
+    const submit = page.locator(selectors.passwordChangeSubmit).first();
+    if ((await submit.count()) > 0) {
+      await submit.click({ timeout: 8_000 }).catch(() => undefined);
+    } else {
+      await passwordInputs.last().press("Enter").catch(() => undefined);
+    }
+    await page.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 2500));
+
+    if (await pageLooksLikePasswordChange(page, selectors)) {
+      await dumpPasswordChangePageDiagnostics(page, "rejected-or-still-on-form");
+      throw new Error(
+        "SkyTouch rejected the automatic password change (policy may require a different format). Set a new password in SkyTouch and save it on the HouseKeepAI PMS page."
+      );
+    }
+
+    agentLog("step=password-change", "rotated-ok");
+    console.info("[skytouch-portal] password rotated automatically after SkyTouch forced change");
+    return newPassword;
+  } catch (err) {
+    if (err instanceof Error && /password change|rejected the automatic/i.test(err.message)) throw err;
+    await dumpPasswordChangePageDiagnostics(page, "exception");
+    throw err;
+  }
+}
+
+/**
+ * Fill credentials, submit, handle forced password change, and verify we left the login form.
+ */
+async function signInToSkyTouch(
+  page: import("playwright").Page,
+  selectors: Required<PortalSelectors>,
+  username: string,
+  password: string
+): Promise<{ rotatedPassword: string | null }> {
+  const user = page.locator(selectors.username).first();
+  const pass = page.locator(selectors.password).first();
+  try {
+    await user.waitFor({ state: "visible", timeout: 25_000 });
+  } catch {
+    throw new Error(
+      `Opened ${page.url()}, but no username field was found. Use https://www.skytouchhos.com/pms/Login.do?cleanSession=true (not ContinueLogin.do), or set portalSelectors for this hotel.`
+    );
+  }
+  await user.fill(username);
+  await pass.fill(password);
+  await submitSkyTouchLogin(page, pass, selectors.submit);
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  await page.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => undefined);
+
+  const rotatedPassword = await completePasswordChangeIfPresent(page, selectors, password);
+
+  const stillOnLogin =
+    !(await pageLooksLikePasswordChange(page, selectors)) &&
+    (await page.locator(selectors.password).count()) > 0 &&
+    (await page.locator(selectors.password).first().isVisible().catch(() => false)) &&
+    (await page.locator(selectors.username).first().isVisible().catch(() => false));
+  if (stillOnLogin) {
+    throw new Error("SkyTouch login failed. Check the username, password, and login URL.");
+  }
+
+  return { rotatedPassword };
 }
 
 async function submitSkyTouchLogin(
@@ -942,28 +1124,7 @@ export async function collectSkyTouchHousekeepingReport(input: {
       await page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => undefined);
     }
 
-    const user = page.locator(selectors.username).first();
-    const pass = page.locator(selectors.password).first();
-    try {
-      await user.waitFor({ state: "visible", timeout: 25_000 });
-    } catch {
-      throw new Error(
-        `Opened ${page.url()}, but no username field was found. Use https://www.skytouchhos.com/pms/Login.do?cleanSession=true (not ContinueLogin.do), or set portalSelectors for this hotel.`
-      );
-    }
-    await user.fill(input.username);
-    await pass.fill(input.password);
-
-    await submitSkyTouchLogin(page, pass, selectors.submit);
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    await page.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => undefined);
-
-    const stillOnLogin =
-      (await page.locator(selectors.password).count()) > 0 &&
-      (await page.locator(selectors.password).first().isVisible().catch(() => false));
-    if (stillOnLogin) {
-      throw new Error("SkyTouch login failed. Check the username, password, and login URL.");
-    }
+    const { rotatedPassword } = await signInToSkyTouch(page, selectors, input.username, input.password);
 
     // Home / Welcome flash stats for the dashboard.
     await openSkyTouchHome(page);
@@ -1023,6 +1184,7 @@ export async function collectSkyTouchHousekeepingReport(input: {
       mime: buffer ? "text/csv" : null,
       flash,
       boardError,
+      rotatedPassword,
     };
   } finally {
     await browser.close().catch(() => undefined);
@@ -1035,6 +1197,8 @@ export type SkyTouchBoardCondition = "READY" | "CLEAN" | "DIRTY";
 export type SkyTouchBoardWriteResult = {
   rooms: Array<{ roomNumber: string; condition: SkyTouchBoardCondition; ok: boolean; error?: string }>;
   error?: string;
+  /** Set when SkyTouch forced a password change and we rotated it. */
+  rotatedPassword?: string | null;
 };
 
 async function setBoardConditionOnPage(
@@ -1189,23 +1353,11 @@ export async function writeSkyTouchBoardConditions(input: {
       agentLog("step=open-login", `url=${page.url()}`);
     });
 
+    let rotatedPassword: string | null = null;
     await agentStep("sign-in", async () => {
-      const user = page.locator(selectors.username).first();
-      const pass = page.locator(selectors.password).first();
-      await user.waitFor({ state: "visible", timeout: 25_000 });
-      await user.fill(input.username);
-      await pass.fill(input.password);
-      await submitSkyTouchLogin(page, pass, selectors.submit);
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      await page.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => undefined);
-
-      const stillOnLogin =
-        (await page.locator(selectors.password).count()) > 0 &&
-        (await page.locator(selectors.password).first().isVisible().catch(() => false));
-      if (stillOnLogin) {
-        throw new Error("SkyTouch login failed during board write-back.");
-      }
-      agentLog("step=sign-in", `url=${page.url()}`);
+      const signedIn = await signInToSkyTouch(page, selectors, input.username, input.password);
+      rotatedPassword = signedIn.rotatedPassword;
+      agentLog("step=sign-in", `url=${page.url()}${rotatedPassword ? " password-rotated=1" : ""}`);
     });
 
     await agentStep("housekeeping-center", () => openHousekeepingCenter(page, selectors));
@@ -1224,7 +1376,7 @@ export async function writeSkyTouchBoardConditions(input: {
         : `ok rooms=${rooms.map((room) => room.roomNumber).join(",")}`
     );
     await context.close();
-    return { rooms };
+    return { rooms, rotatedPassword };
   } finally {
     await browser.close().catch(() => undefined);
   }

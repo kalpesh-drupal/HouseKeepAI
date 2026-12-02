@@ -150,12 +150,28 @@ export async function runPortalCollect(hotelId: string, provider: PmsProvider) {
         boardSummary: syn.boardSummary,
       };
     } else {
-      file = await collectSkyTouchHousekeepingReport({
+      const sky = await collectSkyTouchHousekeepingReport({
         loginUrl: connection.portalLoginUrl,
         username: connection.portalUsername,
         password,
         selectorsJson: connection.portalSelectors,
       });
+      if (sky.rotatedPassword) {
+        await prisma.pmsConnection.update({
+          where: { id: connection.id },
+          data: { portalPasswordEnc: encryptSecret(sky.rotatedPassword) },
+        });
+        console.info(
+          `[portal-collect] SkyTouch portal password rotated automatically for hotel=${hotelId} (forced change)`
+        );
+      }
+      file = {
+        buffer: sky.buffer,
+        filename: sky.filename,
+        mime: sky.mime,
+        flash: sky.flash,
+        boardError: sky.boardError,
+      };
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : "Portal collect failed";

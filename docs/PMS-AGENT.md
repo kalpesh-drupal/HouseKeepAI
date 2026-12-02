@@ -4,7 +4,7 @@ Vercel runs the HouseKeepAI web app. **SkyTouch Collect and Mark Clean write-bac
 
 Hotels only connect portal credentials in the PMS settings UI. They never install an agent.
 
-**SkyTouch:** Collect + Mark Clean → Ready.  
+**SkyTouch:** Collect + Mark Clean → Ready. Heuristic ~45-day password rotate (same idea as SynXis); new password stored encrypted. If the change form is not recognized, the agent dumps HTML under `.tmp/skytouch-password-change-*.html` and logs the URL — then set the password manually on the PMS page or override `portalSelectors.currentPassword` / `newPassword` / `confirmPassword` / `passwordChangeSubmit`.  
 **SynXis (opt-in):** Collect goes Front Office → Housekeeping → Room Status and imports Clean/Dirty rooms with occupancy (Vacant/Occupied) and guest stay (Stayover/Departing/Checked-out). It does not scrape SPH Dashboard flash (occupancy %, pre-arrival, arrivals, ADR). Mark Clean → Clean. Email OTP + Remember me (~3 days) via IMAP; encrypted session reuse; ~45-day password rotate. Override `portalSelectors.frontOfficeLink` / `housekeepingLink` / `boardUrl` if menus differ. Prefer SPH API later if Aven grants access.
 
 ## Where a Mark Clean fails

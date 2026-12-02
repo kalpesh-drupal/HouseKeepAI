@@ -442,6 +442,13 @@ export function PmsPanel({ connections, logs }: { connections: Connection[]; log
                   {isSkyTouch && (
                     <p className="text-xs text-emerald-900">
                       Use the Login.do URL, not ContinueLogin.do (that page is a mid-login redirect and times out).
+                      Automatic password rotation when SkyTouch forces a ~45-day change (new password stored
+                      encrypted). If the form is unrecognized, the agent dumps the page under{" "}
+                      <code className="rounded bg-white px-1">.tmp</code> for selectors. Optional:{" "}
+                      <code className="rounded bg-white px-1">currentPassword</code>,{" "}
+                      <code className="rounded bg-white px-1">newPassword</code>,{" "}
+                      <code className="rounded bg-white px-1">confirmPassword</code>,{" "}
+                      <code className="rounded bg-white px-1">passwordChangeSubmit</code>.
                     </p>
                   )}
                   {isSynxis && (
