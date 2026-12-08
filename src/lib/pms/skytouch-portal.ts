@@ -651,10 +651,20 @@ async function openSkyTouchCheckOffReport(
 
 type BoardRoom = {
   roomNumber: string;
+  roomType: string;
   status: string;
   guestStatus: string;
   notes: string;
 };
+
+function looksLikeSkyTouchRoomType(raw: string) {
+  const value = raw.replace(/\s+/g, " ").trim();
+  if (!value || value.length > 16) return false;
+  if (/^\d{2,4}$/.test(value)) return false;
+  if (/^(dirty|ready|clean|vacant|occupied|stay|depart|arriv|none|dnd|vip|rush)$/i.test(value)) return false;
+  // Common PMS codes: KING, NQ1, DD2, RM2, STE, etc.
+  return /^[A-Za-z][A-Za-z0-9 /-]{0,15}$/.test(value);
+}
 
 function reportTextLooksUseful(text: string) {
   const roomHits = text.match(/\b\d{3,4}\b/g) || [];
@@ -723,7 +733,21 @@ async function extractHousekeepingCenterBoard(root: DomRoot): Promise<BoardRoom[
   // or encoded on .UBcontainer[tablesort_sortvalue=R|C|D].
   const parsed = await root
     .evaluate(() => {
-      const out: Array<{ roomNumber: string; status: string; guestStatus: string; notes: string }> = [];
+      const out: Array<{
+        roomNumber: string;
+        roomType: string;
+        status: string;
+        guestStatus: string;
+        notes: string;
+      }> = [];
+
+      const looksLikeType = (raw: string) => {
+        const value = raw.replace(/\s+/g, " ").trim();
+        if (!value || value.length > 16) return false;
+        if (/^\d{2,4}$/.test(value)) return false;
+        if (/^(dirty|ready|clean|vacant|occupied|stay|depart|arriv|none|dnd|vip|rush)$/i.test(value)) return false;
+        return /^[A-Za-z][A-Za-z0-9 /-]{0,15}$/.test(value);
+      };
 
       const table =
         document.querySelector("#updateRoomConditionDataTable") ||
@@ -766,11 +790,25 @@ async function extractHousekeepingCenterBoard(root: DomRoot): Promise<BoardRoom[
           .replace(/\s+/g, " ")
           .trim();
         let serviceText = "";
+        let roomType = "";
         const paras = tr.querySelectorAll("p.CHI_Data");
         for (let i = 0; i < paras.length; i++) {
           const t = (paras[i].textContent || "").replace(/\s+/g, " ").trim();
           if (!roomStatusText && /^(vacant|occupied)$/i.test(t)) roomStatusText = t;
           if (!serviceText && /\b(stay\s*over|depart|arriv|due\s*out|none)\b/i.test(t)) serviceText = t;
+          if (!roomType && looksLikeType(t)) roomType = t;
+        }
+        if (!roomType) {
+          const cells = Array.from(tr.querySelectorAll("td")).map((td) =>
+            (td.textContent || "").replace(/\s+/g, " ").trim()
+          );
+          for (const cell of cells) {
+            if (cell === roomNumber) continue;
+            if (looksLikeType(cell)) {
+              roomType = cell;
+              break;
+            }
+          }
         }
 
         let guestStatus = "";
@@ -793,6 +831,7 @@ async function extractHousekeepingCenterBoard(root: DomRoot): Promise<BoardRoom[
 
         out.push({
           roomNumber,
+          roomType,
           status,
           guestStatus,
           notes: notesBits.join("; "),
@@ -840,8 +879,10 @@ function parseCheckOffRooms(text: string) {
   for (const line of lines) {
     const cols = line.split(",");
     if (!cols[0]) continue;
+    const roomType = looksLikeSkyTouchRoomType(cols[1] || "") ? (cols[1] || "").trim() : "";
     map.set(cols[0], {
       roomNumber: cols[0],
+      roomType,
       status: cols[2] || "",
       guestStatus: cols[4] || cols[3] || "",
       notes: cols[8] || "",
@@ -869,15 +910,18 @@ function mergeBoardWithCheckOff(board: BoardRoom[], checkOffText: string | null)
           room.guestStatus = verify.guestStatus;
         }
       }
+      if (!room.roomType && verify.roomType) room.roomType = verify.roomType;
       checkOff.delete(room.roomNumber);
     }
     if (!room.guestStatus) room.guestStatus = "Vacant";
+    if (!room.roomType) room.roomType = "";
     merged.set(room.roomNumber, { ...room, notes: notes.join(" · ") });
   }
 
   for (const [roomNumber, room] of checkOff) {
     merged.set(roomNumber, {
       ...room,
+      roomType: room.roomType || "",
       guestStatus: room.guestStatus || "Vacant",
       status: room.status || "Dirty",
     });
@@ -888,9 +932,10 @@ function mergeBoardWithCheckOff(board: BoardRoom[], checkOffText: string | null)
   const lines = [...merged.values()].map((room) => {
     const hk = room.status || "Dirty";
     const guest = room.guestStatus || "Vacant";
+    const roomType = room.roomType || "STD";
     return [
       room.roomNumber,
-      "STD",
+      roomType.includes(",") ? `"${roomType.replace(/"/g, '""')}"` : roomType,
       hk,
       occupancyFromGuest(guest),
       guest,

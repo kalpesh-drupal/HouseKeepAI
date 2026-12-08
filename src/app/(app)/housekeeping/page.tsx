@@ -66,6 +66,7 @@ export default async function HousekeepingPage() {
           rooms={rooms.map((room) => ({
             id: room.id,
             number: room.number,
+            type: room.type,
             floor: room.floor,
             status: room.status,
             guestStatus: room.guestStatus,
@@ -109,6 +110,7 @@ export default async function HousekeepingPage() {
             rooms={readyRooms.map((room) => ({
               id: room.id,
               number: room.number,
+              type: room.type,
               floor: room.floor,
               housekeeperName: room.housekeeper?.name ?? null,
               href: `/rooms/${room.id}`,
@@ -151,6 +153,9 @@ export default async function HousekeepingPage() {
                     <div className="flex items-center gap-3">
                       <Link href={`/rooms/${room.id}`} className="flex items-baseline gap-2 text-2xl font-bold hover:text-primary">
                         Room {room.number}
+                        {room.type ? (
+                          <span className="text-base font-medium text-muted-foreground">{room.type}</span>
+                        ) : null}
                         <CleaningTimer
                           startedAt={room.cleaningStartedAt}
                           active={room.status === "CLEANING"}

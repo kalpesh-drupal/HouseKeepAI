@@ -13,6 +13,7 @@ import { RoomStayCue } from "@/components/room-stay-cue";
 type AssignableRoom = {
   id: string;
   number: string;
+  type?: string | null;
   floor: number;
   status: RoomStatus;
   guestStatus: GuestStayStatus;
@@ -67,7 +68,12 @@ export function RoomAssignmentBoard({
     return rooms.filter((room) => {
       if (filter === "needs" && !needsCleaning(room.status) && !room.isRush) return false;
       if (filter === "unassigned" && room.housekeeperId) return false;
-      if (q && !room.number.toLowerCase().includes(q) && !(room.housekeeperName || "").toLowerCase().includes(q)) {
+      if (
+        q &&
+        !room.number.toLowerCase().includes(q) &&
+        !(room.type || "").toLowerCase().includes(q) &&
+        !(room.housekeeperName || "").toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -265,6 +271,11 @@ export function RoomAssignmentBoard({
                       <Link href={`/rooms/${room.id}`} className="font-semibold hover:text-primary">
                         {room.number}
                       </Link>
+                      {room.type ? (
+                        <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                          {room.type}
+                        </span>
+                      ) : null}
                       {(room.isVip || room.isRush) && (
                         <span className="text-[10px] font-bold text-muted-foreground">
                           {room.isVip ? "VIP" : ""}

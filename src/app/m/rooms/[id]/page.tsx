@@ -57,6 +57,7 @@ export default async function MobileRoomPage({
         <div>
           <h2 className="flex flex-wrap items-baseline gap-2 text-2xl font-bold">
             Room {room.number}
+            {room.type ? <span className="text-base font-medium text-muted-foreground">{room.type}</span> : null}
             <CleaningTimer startedAt={room.cleaningStartedAt} active={room.status === "CLEANING"} />
           </h2>
           <RoomDeskNoteFeed

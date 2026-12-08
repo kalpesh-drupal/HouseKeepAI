@@ -102,6 +102,9 @@ export default async function MobileHousekeepingPage() {
                 <div className="flex flex-wrap items-baseline gap-2">
                   <Link href={`/m/rooms/${room.id}`} className="flex items-baseline gap-2 text-2xl font-bold">
                     {room.number}
+                    {room.type ? (
+                      <span className="text-base font-medium text-muted-foreground">{room.type}</span>
+                    ) : null}
                     <CleaningTimer
                       startedAt={room.cleaningStartedAt}
                       active={room.status === "CLEANING"}
@@ -125,6 +128,7 @@ export default async function MobileHousekeepingPage() {
                 {guestStayLabel(room.guestStatus, room.status).label}
               </p>
               <p className="mb-3 text-xs text-muted-foreground">
+                {room.type ? `${room.type} · ` : ""}
                 Priority {room.priority} · Est. {room.estimatedMinutes} min
                 {room.isVip ? " · VIP" : ""}
                 {room.isRush ? " · RUSH" : ""}

@@ -7,6 +7,7 @@ import Link from "next/link";
 export type ReadyRoom = {
   id: string;
   number: string;
+  type?: string | null;
   floor: number;
   housekeeperName: string | null;
   href: string;
@@ -54,6 +55,7 @@ export function ReadyToInspectList({ rooms }: { rooms: ReadyRoom[] }) {
             <div>
               <Link href={room.href} className="text-xl font-bold hover:text-primary">
                 Room {room.number}
+                {room.type ? <span className="ml-2 text-base font-medium text-muted-foreground">{room.type}</span> : null}
               </Link>
               <p className="text-sm text-muted-foreground">
                 Floor {room.floor}
