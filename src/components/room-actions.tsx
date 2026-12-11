@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CleaningStatus, CleaningWorkflow, RoomStatus, UserRole } from "@prisma/client";
+import { CleaningStatus, CleaningTaskRole, CleaningWorkflow, RoomStatus, UserRole } from "@prisma/client";
 import { Loader2 } from "lucide-react";
 import { offlineAwareFetch } from "@/lib/offline/queue";
 import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
 import { canInspectRooms, canSetRoomHkStatus } from "@/lib/utils";
+import { finishLabelForTask, myPartCompleted } from "@/lib/cleaning-style";
 
 interface RoomActionsProps {
   roomId: string;
@@ -14,6 +15,9 @@ interface RoomActionsProps {
   cleaningStatus: CleaningStatus;
   userRole: UserRole;
   cleaningWorkflow?: CleaningWorkflow;
+  taskRole?: CleaningTaskRole | null;
+  bedsCompletedAt?: Date | string | null;
+  restCompletedAt?: Date | string | null;
   isVip?: boolean;
   isRush?: boolean;
 }
@@ -31,6 +35,9 @@ export function RoomActions({
   cleaningStatus,
   userRole,
   cleaningWorkflow = CleaningWorkflow.DIRECT,
+  taskRole = null,
+  bedsCompletedAt = null,
+  restCompletedAt = null,
   isVip,
   isRush,
 }: RoomActionsProps) {
@@ -41,10 +48,26 @@ export function RoomActions({
   const deskCanSet = canSetRoomHkStatus(userRole);
   const isHousekeeper = userRole === UserRole.HOUSEKEEPER;
   const inspectWorkflow = cleaningWorkflow === CleaningWorkflow.INSPECT;
-  const showStart = canStartCleaning(status, cleaningStatus);
-  const showOutcome = canChooseCleanOutcome(status, cleaningStatus);
+  const teamPart =
+    taskRole === CleaningTaskRole.BEDS || taskRole === CleaningTaskRole.REST;
+  const partDone = myPartCompleted(
+    {
+      bedsCompletedAt: bedsCompletedAt ? new Date(bedsCompletedAt) : null,
+      restCompletedAt: restCompletedAt ? new Date(restCompletedAt) : null,
+    },
+    taskRole
+  );
+  const showStart =
+    !partDone &&
+    canStartCleaning(status, cleaningStatus, { allowWhileCleaning: teamPart });
+  const showOutcome =
+    !partDone &&
+    (canChooseCleanOutcome(status, cleaningStatus) ||
+      (teamPart &&
+        (status === RoomStatus.CLEANING || cleaningStatus === CleaningStatus.IN_PROGRESS)));
   const awaitingInspection =
     status === RoomStatus.READY_TO_INSPECT || cleaningStatus === CleaningStatus.NEEDS_INSPECTION;
+  const finishLabel = finishLabelForTask(taskRole, inspectWorkflow);
 
   async function performAction(action: string) {
     setLoading(action);
@@ -75,14 +98,18 @@ export function RoomActions({
   const buttons: { action: string; label: string; show: boolean }[] = [
     {
       action: "start_cleaning",
-      label: "Start Cleaning",
+      label: taskRole === CleaningTaskRole.BEDS
+        ? "Start beds"
+        : taskRole === CleaningTaskRole.REST
+          ? "Start rest of room"
+          : "Start Cleaning",
       show: showStart,
     },
     {
       action: "mark_clean",
-      label: "Mark clean",
+      label: teamPart ? finishLabel : "Mark clean",
       show:
-        (showOutcome && (!isHousekeeper || !inspectWorkflow)) ||
+        (showOutcome && (!isHousekeeper || !inspectWorkflow || teamPart)) ||
         (awaitingInspection && canInspectRooms(userRole)) ||
         (deskCanSet && status !== RoomStatus.OUT_OF_INVENTORY),
     },
@@ -94,7 +121,7 @@ export function RoomActions({
     {
       action: "ready_to_inspect",
       label: "Ready to inspect",
-      show: showOutcome && (!isHousekeeper || inspectWorkflow),
+      show: !teamPart && showOutcome && (!isHousekeeper || inspectWorkflow),
     },
     {
       action: "send_back",
@@ -111,15 +138,27 @@ export function RoomActions({
   return (
     <div className="rounded-2xl border border-border bg-card p-6">
       <h2 className="mb-4 font-semibold">Actions</h2>
-      {showStart && !deskCanSet && (
+      {partDone && (
         <p className="mb-3 text-sm text-muted-foreground">
-          Click <span className="font-medium text-foreground">Start cleaning</span> first
-          {isHousekeeper && inspectWorkflow
-            ? ", then send the room for inspection."
-            : ", then mark the room clean."}
+          Your part is done
+          {taskRole === CleaningTaskRole.BEDS
+            ? " (beds). Waiting for rest of room."
+            : taskRole === CleaningTaskRole.REST
+              ? " (rest of room). Waiting for beds."
+              : "."}
         </p>
       )}
-      {isHousekeeper && inspectWorkflow && showOutcome && (
+      {showStart && !deskCanSet && !partDone && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Click <span className="font-medium text-foreground">Start</span> first
+          {teamPart
+            ? ", then mark your part done."
+            : isHousekeeper && inspectWorkflow
+              ? ", then send the room for inspection."
+              : ", then mark the room clean."}
+        </p>
+      )}
+      {isHousekeeper && inspectWorkflow && showOutcome && !teamPart && (
         <p className="mb-3 text-sm text-muted-foreground">
           This property requires inspection. Send ready to inspect — the executive housekeeper marks clean to the PMS.
         </p>

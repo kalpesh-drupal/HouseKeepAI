@@ -1,4 +1,4 @@
-import { CleaningOutcome } from "@prisma/client";
+import { CleaningOutcome, CleaningTaskRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { businessDate } from "@/lib/business-day";
 
@@ -25,14 +25,21 @@ export async function beginCleaningSession(input: {
   roomNumber: string;
   housekeeperId: string | null;
   startedAt?: Date;
+  taskRole?: CleaningTaskRole;
 }) {
   const startedAt = input.startedAt ?? new Date();
+  const taskRole = input.taskRole ?? CleaningTaskRole.SOLO;
   const zone = await hotelZone(input.hotelId);
+  // Only restart open sessions for the same task role so a teammate starting
+  // beds does not wipe the rest-of-room person's in-progress session.
   const open = await prisma.cleaningSession.findMany({
-    where: { roomId: input.roomId, finishedAt: null },
+    where: { roomId: input.roomId, finishedAt: null, taskRole },
   });
   for (const session of open) {
-    const durationSeconds = Math.max(0, Math.round((startedAt.getTime() - session.startedAt.getTime()) / 1000));
+    const durationSeconds = Math.max(
+      0,
+      Math.round((startedAt.getTime() - session.startedAt.getTime()) / 1000)
+    );
     await prisma.cleaningSession.updateMany({
       where: { id: session.id, finishedAt: null },
       data: { finishedAt: startedAt, durationSeconds, outcome: CleaningOutcome.RESTARTED },
@@ -46,6 +53,7 @@ export async function beginCleaningSession(input: {
       roomNumber: input.roomNumber,
       housekeeperId: input.housekeeperId,
       housekeeperName: await housekeeperName(input.housekeeperId),
+      taskRole,
       businessDate: businessDate(startedAt, zone),
       startedAt,
     },
@@ -59,16 +67,21 @@ export async function finishCleaningSession(input: {
   housekeeperId: string | null;
   cleaningStartedAt: Date | null;
   outcome: "CLEAN" | "READY_TO_INSPECT";
+  taskRole?: CleaningTaskRole;
 }) {
   const finishedAt = new Date();
   const outcome = input.outcome === "CLEAN" ? CleaningOutcome.CLEAN : CleaningOutcome.READY_TO_INSPECT;
+  const taskRole = input.taskRole ?? CleaningTaskRole.SOLO;
   const open = await prisma.cleaningSession.findFirst({
-    where: { roomId: input.roomId, finishedAt: null },
+    where: { roomId: input.roomId, finishedAt: null, taskRole },
     orderBy: { startedAt: "desc" },
   });
 
   if (open) {
-    const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - open.startedAt.getTime()) / 1000));
+    const durationSeconds = Math.max(
+      0,
+      Math.round((finishedAt.getTime() - open.startedAt.getTime()) / 1000)
+    );
     // Prefer the assigned cleaner on the open session so later unassign/reassign
     // cannot rewrite who cleaned the room for reports.
     const housekeeperId = open.housekeeperId ?? input.housekeeperId;
@@ -97,6 +110,7 @@ export async function finishCleaningSession(input: {
       roomNumber: input.roomNumber,
       housekeeperId: input.housekeeperId,
       housekeeperName: await housekeeperName(input.housekeeperId),
+      taskRole,
       businessDate: businessDate(startedAt, zone),
       startedAt,
       finishedAt,

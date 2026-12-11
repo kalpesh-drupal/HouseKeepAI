@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import { CleaningWorkflow, UserRole } from "@prisma/client";
+import { CleaningStyle, CleaningWorkflow, UserRole } from "@prisma/client";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
@@ -16,11 +16,16 @@ export async function GET() {
 
   const hotel = await prisma.hotel.findUnique({
     where: { id: session.user.hotelId },
-    select: { cleaningWorkflow: true, protectCleanThroughCheckout: true },
+    select: {
+      cleaningWorkflow: true,
+      cleaningStyle: true,
+      protectCleanThroughCheckout: true,
+    },
   });
   return NextResponse.json({
     success: true,
     cleaningWorkflow: hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT,
+    cleaningStyle: hotel?.cleaningStyle ?? CleaningStyle.SOLO,
     protectCleanThroughCheckout: hotel?.protectCleanThroughCheckout !== false,
   });
 }
@@ -35,6 +40,7 @@ export async function PUT(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
   const data: {
     cleaningWorkflow?: CleaningWorkflow;
+    cleaningStyle?: CleaningStyle;
     protectCleanThroughCheckout?: boolean;
   } = {};
 
@@ -44,6 +50,17 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Choose Direct to PMS or Inspect before PMS" }, { status: 400 });
     }
     data.cleaningWorkflow = workflow;
+  }
+
+  if (body.cleaningStyle != null) {
+    const style = String(body.cleaningStyle || "");
+    if (style !== CleaningStyle.SOLO && style !== CleaningStyle.TEAM) {
+      return NextResponse.json(
+        { error: "Choose One person per room or Team (beds + rest)" },
+        { status: 400 }
+      );
+    }
+    data.cleaningStyle = style;
   }
 
   if (body.protectCleanThroughCheckout != null) {
@@ -57,12 +74,17 @@ export async function PUT(req: NextRequest) {
   const hotel = await prisma.hotel.update({
     where: { id: session.user.hotelId },
     data,
-    select: { cleaningWorkflow: true, protectCleanThroughCheckout: true },
+    select: {
+      cleaningWorkflow: true,
+      cleaningStyle: true,
+      protectCleanThroughCheckout: true,
+    },
   });
 
   return NextResponse.json({
     success: true,
     cleaningWorkflow: hotel.cleaningWorkflow,
+    cleaningStyle: hotel.cleaningStyle,
     protectCleanThroughCheckout: hotel.protectCleanThroughCheckout,
   });
 }

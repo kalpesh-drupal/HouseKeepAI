@@ -26,22 +26,48 @@ export function desktopPathToMobile(pathname: string): string | null {
   return null;
 }
 
-export function canStartCleaning(status: RoomStatus, cleaningStatus: CleaningStatus) {
+/** Room is on the inspection list, not the housekeeping work list. */
+export function isOnInspectionList(status: RoomStatus, cleaningStatus: CleaningStatus) {
+  return status === RoomStatus.READY_TO_INSPECT || cleaningStatus === CleaningStatus.NEEDS_INSPECTION;
+}
+
+export function canStartCleaning(
+  status: RoomStatus,
+  cleaningStatus: CleaningStatus,
+  options?: { allowWhileCleaning?: boolean }
+) {
+  if (isOnInspectionList(status, cleaningStatus)) return false;
+  if (
+    status === RoomStatus.VACANT_CLEAN ||
+    status === RoomStatus.INSPECTED ||
+    status === RoomStatus.OCCUPIED ||
+    status === RoomStatus.MAINTENANCE ||
+    status === RoomStatus.OUT_OF_INVENTORY
+  ) {
+    return false;
+  }
+  // Team mode: second person can still Start after the first already put the room in CLEANING.
+  if (options?.allowWhileCleaning) {
+    return (
+      status === RoomStatus.VACANT_DIRTY ||
+      status === RoomStatus.CLEANING ||
+      status === RoomStatus.OUT_OF_ORDER ||
+      cleaningStatus === CleaningStatus.NOT_STARTED ||
+      cleaningStatus === CleaningStatus.IN_PROGRESS ||
+      cleaningStatus === CleaningStatus.INSPECTION_FAILED
+    );
+  }
   if (status === RoomStatus.CLEANING || cleaningStatus === CleaningStatus.IN_PROGRESS) return false;
   return (
     status === RoomStatus.VACANT_DIRTY ||
     status === RoomStatus.OUT_OF_ORDER ||
-    cleaningStatus === CleaningStatus.NOT_STARTED
+    cleaningStatus === CleaningStatus.NOT_STARTED ||
+    cleaningStatus === CleaningStatus.INSPECTION_FAILED
   );
 }
 
 export function canFinishCleaning(status: RoomStatus, cleaningStatus: CleaningStatus) {
   return status === RoomStatus.CLEANING || cleaningStatus === CleaningStatus.IN_PROGRESS;
-}
-
-/** Room is on the inspection list, not the housekeeping work list. */
-export function isOnInspectionList(status: RoomStatus, cleaningStatus: CleaningStatus) {
-  return status === RoomStatus.READY_TO_INSPECT || cleaningStatus === CleaningStatus.NEEDS_INSPECTION;
 }
 
 /** Vacant dirty or currently being cleaned, and not already sent for inspection. */

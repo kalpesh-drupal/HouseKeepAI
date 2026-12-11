@@ -15,12 +15,13 @@ import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNotes } from "@/components/room-desk-notes";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
+import { assignmentLabel, getHotelCleaningStyle, taskRoleForUser } from "@/lib/cleaning-style";
 
 export default async function RoomDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAuth();
   const { id } = await params;
   const canAssign = canAssignHousekeepers(session.user.role);
-  const [room, housekeepers, pmsProvider, deskNotes, cleaningWorkflow] = await Promise.all([
+  const [room, housekeepers, pmsProvider, deskNotes, cleaningWorkflow, cleaningStyle] = await Promise.all([
     getRoomById(id, session.user.hotelId),
     canAssign
       ? prisma.user.findMany({
@@ -32,9 +33,11 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
     activePortalProvider(session.user.hotelId),
     getRoomDeskNotes(session.user.hotelId, [id]),
     getHotelCleaningWorkflow(session.user.hotelId),
+    getHotelCleaningStyle(session.user.hotelId),
   ]);
 
   if (!room) notFound();
+  const myRole = taskRoleForUser(room, session.user.id, cleaningStyle);
 
   const statusConfig = ROOM_STATUS_CONFIG[room.status];
 
@@ -86,8 +89,8 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
             <div className="flex justify-between"><dt className="text-muted-foreground">Cleaning Status</dt><dd className="font-medium">{room.cleaningStatus.replace(/_/g, " ")}</dd></div>
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Housekeeper</dt>
-              <dd>
-                {canAssign ? (
+              <dd className="text-right">
+                {canAssign && !(room.bedHousekeeperId || room.restHousekeeperId) ? (
                   <AssignHousekeeperSelect
                     roomId={room.id}
                     housekeeperId={room.housekeeperId}
@@ -98,7 +101,7 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
                     }))}
                   />
                 ) : (
-                  room.housekeeper?.name ?? "Unassigned"
+                  assignmentLabel(room)
                 )}
               </dd>
             </div>
@@ -192,6 +195,9 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
         cleaningStatus={room.cleaningStatus}
         userRole={session.user.role}
         cleaningWorkflow={cleaningWorkflow}
+        taskRole={myRole}
+        bedsCompletedAt={room.bedsCompletedAt}
+        restCompletedAt={room.restCompletedAt}
         isVip={room.isVip}
         isRush={room.isRush}
       />

@@ -1,5 +1,5 @@
 import { requireAuth } from "@/lib/session";
-import { CleaningWorkflow, UserRole } from "@prisma/client";
+import { CleaningStyle, CleaningWorkflow, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { UsersAdminPanel } from "@/components/users-admin-panel";
 import Link from "next/link";
@@ -28,7 +28,11 @@ export default async function SettingsPage() {
     }),
     prisma.hotel.findUnique({
       where: { id: session.user.hotelId },
-      select: { cleaningWorkflow: true, protectCleanThroughCheckout: true },
+      select: {
+        cleaningWorkflow: true,
+        cleaningStyle: true,
+        protectCleanThroughCheckout: true,
+      },
     }),
   ]);
   const canManageUsers =
@@ -58,6 +62,7 @@ export default async function SettingsPage() {
 
       <CleaningWorkflowSettings
         initialWorkflow={hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT}
+        initialStyle={hotel?.cleaningStyle ?? CleaningStyle.SOLO}
         initialProtectCleanThroughCheckout={hotel?.protectCleanThroughCheckout !== false}
       />
 

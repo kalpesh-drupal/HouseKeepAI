@@ -14,20 +14,23 @@ import { PublicAreaWork } from "@/components/public-area-work";
 import { listPublicAreas } from "@/lib/public-areas";
 import { isDirtyForHousekeeping, isOnInspectionList } from "@/lib/mobile-routes";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
+import { getHotelCleaningStyle, isAssignedToRoom, taskRoleForUser } from "@/lib/cleaning-style";
 
 export default async function MobileHousekeepingPage() {
   const session = await requireAuth();
   const role = session.user.role;
-  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow] = await Promise.all([
+  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle] =
+    await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, role),
     activePortalProvider(session.user.hotelId),
     getLatestRoomDeskNotes(session.user.hotelId),
     listPublicAreas(session.user.hotelId),
     getHotelCleaningWorkflow(session.user.hotelId),
+    getHotelCleaningStyle(session.user.hotelId),
   ]);
   const rooms = loadedRooms.filter((room) => {
     if (isOnInspectionList(room.status, room.cleaningStatus)) return false;
-    if (role === "HOUSEKEEPER" || role === "INSPECTOR") return room.housekeeperId === session.user.id;
+    if (role === "HOUSEKEEPER" || role === "INSPECTOR") return isAssignedToRoom(room, session.user.id);
     if (role === "EXECUTIVE_HOUSEKEEPER") return isDirtyForHousekeeping(room.status, room.cleaningStatus);
     return true;
   });
@@ -132,6 +135,12 @@ export default async function MobileHousekeepingPage() {
               <p className="mb-3 text-xs text-muted-foreground">
                 {room.type ? `${room.type} · ` : ""}
                 Priority {room.priority} · Est. {room.estimatedMinutes} min
+                {(() => {
+                  const role = taskRoleForUser(room, session.user.id, cleaningStyle);
+                  if (role === "BEDS") return " · Beds";
+                  if (role === "REST") return " · Rest of room";
+                  return "";
+                })()}
                 {room.isVip ? " · VIP" : ""}
                 {room.isRush ? " · RUSH" : ""}
               </p>
@@ -147,6 +156,9 @@ export default async function MobileHousekeepingPage() {
                 status={room.status}
                 cleaningStatus={room.cleaningStatus}
                 cleaningWorkflow={cleaningWorkflow}
+                taskRole={taskRoleForUser(room, session.user.id, cleaningStyle)}
+                bedsCompletedAt={room.bedsCompletedAt}
+                restCompletedAt={room.restCompletedAt}
               />
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Link

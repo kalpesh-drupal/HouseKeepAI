@@ -78,6 +78,21 @@ enum CleaningWorkflow {
   INSPECT
 }
 
+/// How rooms are assigned for cleaning at this property.
+enum CleaningStyle {
+  /// One housekeeper cleans the whole room.
+  SOLO
+  /// One person makes beds; another cleans the rest of the room.
+  TEAM
+}
+
+/// Which part of the room a cleaning session covers.
+enum CleaningTaskRole {
+  SOLO
+  BEDS
+  REST
+}
+
 enum TicketPriority {
   LOW
   MEDIUM
@@ -176,6 +191,8 @@ model Hotel {
   businessDate DateTime?
   /// DIRECT: HK Mark clean writes PMS. INSPECT: HK sends for inspection; EH Mark clean writes PMS.
   cleaningWorkflow CleaningWorkflow @default(DIRECT)
+  /// SOLO: one HK per room. TEAM: beds + rest assignees when assigning rooms.
+  cleaningStyle CleaningStyle @default(SOLO)
   /// Delay PMS Clean while occupied; after checkout Dirty, re-apply Clean if already cleaned today.
   protectCleanThroughCheckout Boolean @default(true)
   createdAt DateTime @default(now())
@@ -213,6 +230,8 @@ model User {
 
   hotel              Hotel               @relation(fields: [hotelId], references: [id], onDelete: Cascade)
   assignedRooms      Room[]              @relation("AssignedHousekeeper")
+  bedAssignedRooms   Room[]              @relation("AssignedBedHousekeeper")
+  restAssignedRooms  Room[]              @relation("AssignedRestHousekeeper")
   inspectedRooms     Room[]              @relation("AssignedInspector")
   maintenanceTickets MaintenanceTicket[] @relation("AssignedTechnician")
   inspections        Inspection[]
@@ -267,12 +286,22 @@ model Room {
   pmsCleanDeferred Boolean       @default(false)
   hotelId         String
   housekeeperId   String?
+  /// Team mode: housekeeper who makes the beds.
+  bedHousekeeperId String?
+  /// Team mode: housekeeper who cleans the rest of the room.
+  restHousekeeperId String?
+  /// When the beds person finished their part (team mode).
+  bedsCompletedAt DateTime?
+  /// When the rest-of-room person finished their part (team mode).
+  restCompletedAt DateTime?
   inspectorId     String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 
   hotel              Hotel               @relation(fields: [hotelId], references: [id], onDelete: Cascade)
   housekeeper        User?               @relation("AssignedHousekeeper", fields: [housekeeperId], references: [id])
+  bedHousekeeper     User?               @relation("AssignedBedHousekeeper", fields: [bedHousekeeperId], references: [id])
+  restHousekeeper    User?               @relation("AssignedRestHousekeeper", fields: [restHousekeeperId], references: [id])
   inspector          User?               @relation("AssignedInspector", fields: [inspectorId], references: [id])
   checklistItems     ChecklistItem[]
   inspections        Inspection[]
@@ -285,6 +314,8 @@ model Room {
   @@unique([hotelId, number])
   @@index([hotelId, status])
   @@index([hotelId, housekeeperId])
+  @@index([hotelId, bedHousekeeperId])
+  @@index([hotelId, restHousekeeperId])
   @@index([hotelId, floor, number])
   @@index([hotelId, arrivalDate])
   @@index([hotelId, departureDate])
@@ -691,6 +722,8 @@ model CleaningSession {
   roomNumber      String
   housekeeperId   String?
   housekeeperName String?
+  /// SOLO whole room, or BEDS / REST part in team mode.
+  taskRole        CleaningTaskRole  @default(SOLO)
   businessDate    DateTime
   startedAt       DateTime
   finishedAt      DateTime?
@@ -705,6 +738,7 @@ model CleaningSession {
   @@index([hotelId, businessDate])
   @@index([hotelId, housekeeperId, businessDate])
   @@index([roomId, finishedAt])
+  @@index([roomId, taskRole, finishedAt])
 }
 
 model PushSubscription {

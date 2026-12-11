@@ -141,6 +141,8 @@ export async function getDashboardStats(hotelId: string) {
 export async function getRoomsForUser(hotelId: string, userId: string, role: UserRole) {
   const baseInclude = {
     housekeeper: { select: { id: true, name: true } },
+    bedHousekeeper: { select: { id: true, name: true } },
+    restHousekeeper: { select: { id: true, name: true } },
     inspector: { select: { id: true, name: true } },
     checklistItems: { orderBy: { sortOrder: "asc" as const } },
     guestRequests: { where: { status: { not: "COMPLETED" as const } } },
@@ -149,7 +151,14 @@ export async function getRoomsForUser(hotelId: string, userId: string, role: Use
 
   if (role === UserRole.HOUSEKEEPER || role === UserRole.INSPECTOR) {
     return prisma.room.findMany({
-      where: { hotelId, housekeeperId: userId },
+      where: {
+        hotelId,
+        OR: [
+          { housekeeperId: userId },
+          { bedHousekeeperId: userId },
+          { restHousekeeperId: userId },
+        ],
+      },
       include: baseInclude,
       orderBy: [{ priority: "desc" }, { number: "asc" }],
     });
@@ -167,6 +176,8 @@ export async function getRoomById(roomId: string, hotelId: string) {
     where: { id: roomId, hotelId },
     include: {
       housekeeper: { select: { id: true, name: true, email: true } },
+      bedHousekeeper: { select: { id: true, name: true } },
+      restHousekeeper: { select: { id: true, name: true } },
       inspector: { select: { id: true, name: true, email: true } },
       checklistItems: { orderBy: { sortOrder: "asc" } },
       inspections: {
@@ -486,9 +497,15 @@ export async function getReportData(
     ]);
 
   // Finished cleaning sessions are the source of truth for "who cleaned" that day.
+  // Team rooms can have beds + rest sessions — credit both in the display name.
   const roomCleanerByDay = new Map<
     string,
-    { housekeeperId: string | null; housekeeperName: string | null; finishedAt: number }
+    {
+      housekeeperId: string | null;
+      housekeeperName: string | null;
+      housekeeperIds: string[];
+      finishedAt: number;
+    }
   >();
   for (const session of sessions) {
     if (
@@ -499,13 +516,38 @@ export async function getReportData(
     }
     const key = `${businessDateKey(session.businessDate)}:${session.roomNumber}`;
     const finishedAt = session.finishedAt?.getTime() ?? session.startedAt.getTime();
+    const roleTag =
+      session.taskRole === "BEDS"
+        ? "beds"
+        : session.taskRole === "REST"
+          ? "rest"
+          : null;
+    const name = session.housekeeperName
+      ? roleTag
+        ? `${session.housekeeperName} (${roleTag})`
+        : session.housekeeperName
+      : null;
     const existing = roomCleanerByDay.get(key);
-    if (!existing || finishedAt >= existing.finishedAt) {
+    if (!existing) {
       roomCleanerByDay.set(key, {
         housekeeperId: session.housekeeperId,
-        housekeeperName: session.housekeeperName,
+        housekeeperName: name,
+        housekeeperIds: session.housekeeperId ? [session.housekeeperId] : [],
         finishedAt,
       });
+      continue;
+    }
+    if (session.housekeeperId && !existing.housekeeperIds.includes(session.housekeeperId)) {
+      existing.housekeeperIds.push(session.housekeeperId);
+    }
+    if (name && existing.housekeeperName && !existing.housekeeperName.includes(name)) {
+      existing.housekeeperName = `${existing.housekeeperName}, ${name}`;
+    } else if (name && !existing.housekeeperName) {
+      existing.housekeeperName = name;
+    }
+    if (finishedAt >= existing.finishedAt) {
+      existing.finishedAt = finishedAt;
+      existing.housekeeperId = session.housekeeperId ?? existing.housekeeperId;
     }
   }
   const publicCleanerByDay = new Map<
@@ -561,7 +603,11 @@ export async function getReportData(
     }
   }
   if (employeeId) {
-    roomRecords = roomRecords.filter((row) => row.housekeeperId === employeeId);
+    roomRecords = roomRecords.filter((row) => {
+      const cleaner = roomCleanerByDay.get(`${row.date}:${row.roomNumber}`);
+      if (cleaner?.housekeeperIds?.includes(employeeId)) return true;
+      return row.housekeeperId === employeeId;
+    });
   }
 
   const savedPublicOpen = publicSnapshots.some((row) => businessDateKey(row.businessDate) === openKey);
@@ -654,13 +700,19 @@ export async function getReportData(
   };
 
   const zone = hotel?.timezone;
+  const taskRoleSuffix = (role: string | null | undefined) => {
+    if (role === "BEDS") return " · Beds";
+    if (role === "REST") return " · Rest";
+    return "";
+  };
+
   const cleaningTimingRows = [
     ...sessions.map((session) => ({
       kind: "room" as const,
       label: session.roomNumber,
       date: businessDateKey(session.businessDate),
       housekeeperId: session.housekeeperId,
-      housekeeperName: session.housekeeperName || "Unassigned",
+      housekeeperName: `${session.housekeeperName || "Unassigned"}${taskRoleSuffix(session.taskRole)}`,
       startedAt: session.startedAt,
       finishedAt: session.finishedAt,
       startedLabel: formatHotelTime(session.startedAt, zone),

@@ -108,7 +108,27 @@ export default async function FrontDeskPage() {
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {housekeepers.map((hk) => {
-              const assigned = rooms.filter((room) => room.housekeeperId === hk.id);
+              const assigned = rooms
+                .filter(
+                  (room) =>
+                    room.housekeeperId === hk.id ||
+                    room.bedHousekeeperId === hk.id ||
+                    room.restHousekeeperId === hk.id
+                )
+                .map((room) => {
+                  const roles: string[] = [];
+                  if (room.bedHousekeeperId === hk.id) roles.push("Beds");
+                  if (room.restHousekeeperId === hk.id) roles.push("Rest");
+                  if (
+                    !roles.length &&
+                    room.housekeeperId === hk.id &&
+                    !room.bedHousekeeperId &&
+                    !room.restHousekeeperId
+                  ) {
+                    roles.push("Whole");
+                  }
+                  return { room, roles };
+                });
               return (
                 <div key={hk.id} className="rounded-2xl border border-border bg-card p-6">
                   <h3 className="font-semibold">{cleaningStaffLabel(hk.name, hk.role)}</h3>
@@ -117,13 +137,18 @@ export default async function FrontDeskPage() {
                     <p className="text-sm text-muted-foreground">No rooms assigned.</p>
                   ) : (
                     <ul className="space-y-2">
-                      {assigned.map((room) => {
+                      {assigned.map(({ room, roles }) => {
                         const config = ROOM_STATUS_CONFIG[room.status];
                         const stay = guestStayLabel(room.guestStatus, room.status);
                         return (
                           <li key={room.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
                             <Link href={`/rooms/${room.id}`} className="font-medium hover:underline">
                               {room.number}
+                              {roles.length ? (
+                                <span className="ml-1 font-normal text-muted-foreground">
+                                  ({roles.join(" · ")})
+                                </span>
+                              ) : null}
                             </Link>
                             <span className="flex flex-wrap gap-1">
                               <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${config.bg} ${config.text}`}>

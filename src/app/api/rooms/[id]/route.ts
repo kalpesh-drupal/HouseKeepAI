@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { CleaningStatus, CleaningWorkflow, RoomStatus, UserRole } from "@prisma/client";
+import { CleaningStatus, CleaningTaskRole, CleaningWorkflow, RoomStatus, UserRole } from "@prisma/client";
 import {
   canEditRoomInventory,
   deleteHotelRoom,
@@ -17,10 +17,12 @@ import {
   isCleaningStaff,
 } from "@/lib/utils";
 import {
+  completeTeamTask,
   isAwaitingInspection,
   markRoomClean,
   markRoomDirty,
   markRoomReadyToInspect,
+  roomUsesTeamFlow,
   sendRoomBackDirty,
 } from "@/lib/room-cleaning";
 import { canChooseCleanOutcome, canFinishCleaning } from "@/lib/mobile-routes";
@@ -28,6 +30,7 @@ import { isStayoverRoom } from "@/lib/stay";
 import { beginCleaningSession } from "@/lib/cleaning-log";
 import { rollHotelDay } from "@/lib/day-roll";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
+import { getHotelCleaningStyle, taskRoleForUser } from "@/lib/cleaning-style";
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
@@ -105,30 +108,48 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     case "start_cleaning": {
       await rollHotelDay(session.user.hotelId);
       const startedAt = new Date();
-      // Keep the assigned housekeeper for reporting. Only claim the room when
-      // the actor is the housekeeper or the room is still unassigned.
-      const housekeeperId =
-        session.user.role === UserRole.HOUSEKEEPER || !room.housekeeperId
-          ? session.user.id
-          : room.housekeeperId;
+      const style = await getHotelCleaningStyle(session.user.hotelId);
+      const taskRole =
+        taskRoleForUser(room, session.user.id, style) ??
+        (isCleaningStaff(session.user.role) ? CleaningTaskRole.SOLO : null);
+      if (!taskRole && isCleaningStaff(session.user.role)) {
+        return NextResponse.json({ error: "This room is not assigned to you" }, { status: 403 });
+      }
+      const role = taskRole ?? CleaningTaskRole.SOLO;
+
+      // Team: don't steal the other person's assignment. Solo: claim if unassigned / self.
+      const nextHousekeeperId =
+        roomUsesTeamFlow(style, room)
+          ? room.housekeeperId
+          : session.user.role === UserRole.HOUSEKEEPER || !room.housekeeperId
+            ? session.user.id
+            : room.housekeeperId;
+
+      const alreadyStarted = room.status === RoomStatus.CLEANING;
       await prisma.room.update({
         where: { id },
         data: {
           status: RoomStatus.CLEANING,
           cleaningStatus: CleaningStatus.IN_PROGRESS,
           manualLock: true,
-          cleaningStartedAt: startedAt,
-          housekeeperId,
+          cleaningStartedAt: alreadyStarted ? room.cleaningStartedAt ?? startedAt : startedAt,
+          housekeeperId: nextHousekeeperId,
+          ...(role === CleaningTaskRole.BEDS ? { bedsCompletedAt: null } : {}),
+          ...(role === CleaningTaskRole.REST ? { restCompletedAt: null } : {}),
+          ...(role === CleaningTaskRole.SOLO
+            ? { bedsCompletedAt: null, restCompletedAt: null }
+            : {}),
         },
       });
       await beginCleaningSession({
         hotelId: room.hotelId,
         roomId: room.id,
         roomNumber: room.number,
-        housekeeperId,
+        housekeeperId: session.user.id,
         startedAt,
+        taskRole: role,
       });
-      await resetRoomChecklist(id);
+      if (!alreadyStarted) await resetRoomChecklist(id);
       break;
     }
 
@@ -137,6 +158,35 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const awaiting = isAwaitingInspection(room);
       const deskCanSet = canSetRoomHkStatus(session.user.role);
       const workflow = await getHotelCleaningWorkflow(session.user.hotelId);
+      const style = await getHotelCleaningStyle(session.user.hotelId);
+      const teamFlow = roomUsesTeamFlow(style, room);
+      const actorRole = taskRoleForUser(room, session.user.id, style);
+
+      // Team member finishing their part (not desk override / not inspection approval).
+      if (teamFlow && !awaiting && !deskCanSet && actorRole && actorRole !== CleaningTaskRole.SOLO) {
+        if (actorRole === CleaningTaskRole.BEDS && room.bedsCompletedAt) {
+          return NextResponse.json({ error: "Beds already marked done for this room" }, { status: 400 });
+        }
+        if (actorRole === CleaningTaskRole.REST && room.restCompletedAt) {
+          return NextResponse.json({ error: "Rest of room already marked done" }, { status: 400 });
+        }
+        if (!canFinishCleaning(room.status, room.cleaningStatus) && room.status !== RoomStatus.CLEANING) {
+          return NextResponse.json(
+            { error: "Please click Start cleaning first, then finish your part." },
+            { status: 400 }
+          );
+        }
+        const finalOutcome =
+          workflow === CleaningWorkflow.INSPECT ? "READY_TO_INSPECT" : "CLEAN";
+        await completeTeamTask({
+          room,
+          actorId: session.user.id,
+          taskRole: actorRole,
+          finalOutcome,
+        });
+        break;
+      }
+
       // Inspect workflow: housekeepers finish into the inspection queue, not PMS yet.
       if (
         workflow === CleaningWorkflow.INSPECT &&
@@ -150,7 +200,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             { status: 400 }
           );
         }
-        await markRoomReadyToInspect(room, session.user.id, true);
+        if (teamFlow && actorRole) {
+          await completeTeamTask({
+            room,
+            actorId: session.user.id,
+            taskRole: actorRole,
+            finalOutcome: "READY_TO_INSPECT",
+          });
+        } else {
+          await markRoomReadyToInspect(room, session.user.id, true);
+        }
         break;
       }
       if (deskCanSet) {
@@ -174,7 +233,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           return NextResponse.json({ error: "This room cannot be marked clean right now" }, { status: 400 });
         }
       }
-      await markRoomClean(room, session.user.id, isCleaningStaff(session.user.role));
+      if (teamFlow && !awaiting && !deskCanSet && actorRole) {
+        await completeTeamTask({
+          room,
+          actorId: session.user.id,
+          taskRole: actorRole,
+          finalOutcome: "CLEAN",
+        });
+      } else {
+        await markRoomClean(room, session.user.id, isCleaningStaff(session.user.role));
+      }
       break;
     }
 
@@ -195,6 +263,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     case "ready_to_inspect":
     case "request_inspection": {
       const workflow = await getHotelCleaningWorkflow(session.user.hotelId);
+      const style = await getHotelCleaningStyle(session.user.hotelId);
       if (
         workflow === CleaningWorkflow.DIRECT &&
         session.user.role === UserRole.HOUSEKEEPER &&
@@ -217,7 +286,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (!canChooseCleanOutcome(room.status, room.cleaningStatus)) {
         return NextResponse.json({ error: "This room cannot be sent for inspection right now" }, { status: 400 });
       }
-      await markRoomReadyToInspect(room, session.user.id, isCleaningStaff(session.user.role));
+      const actorRole = taskRoleForUser(room, session.user.id, style);
+      if (roomUsesTeamFlow(style, room) && actorRole && actorRole !== CleaningTaskRole.SOLO) {
+        await completeTeamTask({
+          room,
+          actorId: session.user.id,
+          taskRole: actorRole,
+          finalOutcome: "READY_TO_INSPECT",
+        });
+      } else {
+        await markRoomReadyToInspect(room, session.user.id, isCleaningStaff(session.user.role));
+      }
       break;
     }
 
@@ -385,7 +464,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       const updated = await prisma.room.update({
         where: { id },
-        data: { housekeeperId: nextId },
+        data: {
+          housekeeperId: nextId,
+          bedHousekeeperId: null,
+          restHousekeeperId: null,
+          bedsCompletedAt: null,
+          restCompletedAt: null,
+        },
         include: { housekeeper: { select: { id: true, name: true } } },
       });
       return NextResponse.json({

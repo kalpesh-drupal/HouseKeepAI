@@ -17,12 +17,19 @@ import { PublicAreaAssignment } from "@/components/public-area-assignment";
 import { PublicAreaWork } from "@/components/public-area-work";
 import { listPublicAreas } from "@/lib/public-areas";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
+import {
+  assignmentLabel,
+  getHotelCleaningStyle,
+  isAssignedToRoom,
+  taskRoleForUser,
+} from "@/lib/cleaning-style";
 
 export default async function HousekeepingPage() {
   const session = await requireAuth();
   const canAssign = canAssignHousekeepers(session.user.role);
   const canInspect = canInspectRooms(session.user.role);
-  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow] = await Promise.all([
+  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle] =
+    await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, session.user.role),
     canAssign
       ? prisma.user.findMany({
@@ -36,11 +43,12 @@ export default async function HousekeepingPage() {
     getRoomDeskNotes(session.user.hotelId),
     listPublicAreas(session.user.hotelId),
     getHotelCleaningWorkflow(session.user.hotelId),
+    getHotelCleaningStyle(session.user.hotelId),
   ]);
   const myRooms =
     session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
       ? rooms
-      : rooms.filter((room) => room.housekeeperId === session.user.id);
+      : rooms.filter((room) => isAssignedToRoom(room, session.user.id));
   const myPublicAreas =
     session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
       ? publicAreas.filter((area) => area.housekeeperId === session.user.id)
@@ -65,6 +73,7 @@ export default async function HousekeepingPage() {
       {canAssign && (
         <RoomAssignmentBoard
           pmsProvider={pmsProvider}
+          cleaningStyle={cleaningStyle}
           rooms={rooms.map((room) => ({
             id: room.id,
             number: room.number,
@@ -74,6 +83,10 @@ export default async function HousekeepingPage() {
             guestStatus: room.guestStatus,
             housekeeperId: room.housekeeperId,
             housekeeperName: room.housekeeper?.name ?? null,
+            bedHousekeeperId: room.bedHousekeeperId,
+            bedHousekeeperName: room.bedHousekeeper?.name ?? null,
+            restHousekeeperId: room.restHousekeeperId,
+            restHousekeeperName: room.restHousekeeper?.name ?? null,
             isVip: room.isVip,
             isRush: room.isRush,
             arrivalDate: room.arrivalDate,
@@ -148,6 +161,7 @@ export default async function HousekeepingPage() {
           )}
           {myRooms.map((room) => {
             const config = ROOM_STATUS_CONFIG[room.status];
+            const myRole = taskRoleForUser(room, session.user.id, cleaningStyle);
             return (
               <div key={room.id} className="rounded-2xl border border-border bg-card p-6">
                 <div className="mb-4 flex items-start justify-between">
@@ -169,6 +183,12 @@ export default async function HousekeepingPage() {
                       <span className={`rounded-full px-2 py-1 text-xs font-medium ${guestStayLabel(room.guestStatus, room.status).className}`}>
                         {guestStayLabel(room.guestStatus, room.status).label}
                       </span>
+                      {myRole === "BEDS" && (
+                        <span className="rounded-full bg-sky-100 px-2 py-1 text-xs font-medium text-sky-800">Beds</span>
+                      )}
+                      {myRole === "REST" && (
+                        <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-medium text-violet-800">Rest of room</span>
+                      )}
                       {room.isVip && <Crown className="h-5 w-5 text-amber-500" />}
                       {room.isRush && <Zap className="h-5 w-5 text-red-500" />}
                       <RoomStayCue
@@ -183,7 +203,7 @@ export default async function HousekeepingPage() {
                     <div className="mt-2 flex gap-4 text-sm text-muted-foreground">
                       <span>Priority: {room.priority}</span>
                       <span className="flex items-center gap-1"><Clock className="h-4 w-4" /> Est. {room.estimatedMinutes} min</span>
-                      {room.housekeeper?.name && <span>HK: {room.housekeeper.name}</span>}
+                      <span>HK: {assignmentLabel(room)}</span>
                       {room.arrivalDate && <span>Arrival: {new Date(room.arrivalDate).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
                     </div>
                   </div>
@@ -207,6 +227,9 @@ export default async function HousekeepingPage() {
                     status={room.status}
                     cleaningStatus={room.cleaningStatus}
                     cleaningWorkflow={cleaningWorkflow}
+                    taskRole={myRole}
+                    bedsCompletedAt={room.bedsCompletedAt}
+                    restCompletedAt={room.restCompletedAt}
                   />
                   <div className="flex flex-wrap gap-2">
                   <Link href={`/rooms/${room.id}`} className="rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted">

@@ -4,7 +4,22 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canAssignHousekeepers, CLEANING_STAFF_ROLES } from "@/lib/utils";
 
-/** Bulk assign (or unassign) rooms to a housekeeper. */
+async function assertCleaningStaff(hotelId: string, userId: string | null) {
+  if (!userId) return null;
+  const hk = await prisma.user.findFirst({
+    where: {
+      id: userId,
+      hotelId,
+      role: { in: CLEANING_STAFF_ROLES },
+      active: true,
+    },
+    select: { id: true, name: true },
+  });
+  if (!hk) throw new Error("Housekeeper not found");
+  return hk;
+}
+
+/** Bulk assign (or unassign) rooms — solo one HK, or team beds + rest. */
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -14,32 +29,102 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}));
   const roomIds = Array.isArray(body.roomIds) ? body.roomIds.map(String) : [];
-  const housekeeperId =
-    body.housekeeperId == null || body.housekeeperId === "" ? null : String(body.housekeeperId);
+  const mode = body.mode === "team" ? "team" : body.mode === "unassign" ? "unassign" : "solo";
 
   if (roomIds.length === 0) {
     return NextResponse.json({ error: "Select at least one room" }, { status: 400 });
   }
 
-  if (housekeeperId) {
-    const hk = await prisma.user.findFirst({
-      where: {
-        id: housekeeperId,
-        hotelId: session.user.hotelId,
-        role: { in: CLEANING_STAFF_ROLES },
-        active: true,
-      },
-      select: { id: true },
-    });
-    if (!hk) {
-      return NextResponse.json({ error: "Housekeeper not found" }, { status: 400 });
+  try {
+    if (mode === "unassign" || (mode === "solo" && !body.housekeeperId && !body.bedHousekeeperId)) {
+      const result = await prisma.room.updateMany({
+        where: { id: { in: roomIds }, hotelId: session.user.hotelId },
+        data: {
+          housekeeperId: null,
+          bedHousekeeperId: null,
+          restHousekeeperId: null,
+          bedsCompletedAt: null,
+          restCompletedAt: null,
+        },
+      });
+      return NextResponse.json({ success: true, assigned: result.count, mode: "unassign" });
     }
+
+    if (mode === "team") {
+      const bedHousekeeperId =
+        body.bedHousekeeperId == null || body.bedHousekeeperId === ""
+          ? null
+          : String(body.bedHousekeeperId);
+      const restHousekeeperId =
+        body.restHousekeeperId == null || body.restHousekeeperId === ""
+          ? null
+          : String(body.restHousekeeperId);
+
+      if (!bedHousekeeperId || !restHousekeeperId) {
+        return NextResponse.json(
+          { error: "Pick both a beds housekeeper and a rest-of-room housekeeper" },
+          { status: 400 }
+        );
+      }
+      if (bedHousekeeperId === restHousekeeperId) {
+        return NextResponse.json(
+          { error: "Beds and rest of room should be two different people" },
+          { status: 400 }
+        );
+      }
+
+      const [beds, rest] = await Promise.all([
+        assertCleaningStaff(session.user.hotelId, bedHousekeeperId),
+        assertCleaningStaff(session.user.hotelId, restHousekeeperId),
+      ]);
+
+      const result = await prisma.room.updateMany({
+        where: { id: { in: roomIds }, hotelId: session.user.hotelId },
+        data: {
+          bedHousekeeperId,
+          restHousekeeperId,
+          // Keep primary housekeeper as rest-of-room for legacy displays / AI load.
+          housekeeperId: restHousekeeperId,
+          bedsCompletedAt: null,
+          restCompletedAt: null,
+        },
+      });
+
+      return NextResponse.json({
+        success: true,
+        assigned: result.count,
+        mode: "team",
+        bedHousekeeperId,
+        bedHousekeeperName: beds?.name ?? null,
+        restHousekeeperId,
+        restHousekeeperName: rest?.name ?? null,
+      });
+    }
+
+    const housekeeperId =
+      body.housekeeperId == null || body.housekeeperId === "" ? null : String(body.housekeeperId);
+    const hk = await assertCleaningStaff(session.user.hotelId, housekeeperId);
+
+    const result = await prisma.room.updateMany({
+      where: { id: { in: roomIds }, hotelId: session.user.hotelId },
+      data: {
+        housekeeperId,
+        bedHousekeeperId: null,
+        restHousekeeperId: null,
+        bedsCompletedAt: null,
+        restCompletedAt: null,
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      assigned: result.count,
+      mode: "solo",
+      housekeeperId,
+      housekeeperName: hk?.name ?? null,
+    });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Could not assign rooms";
+    return NextResponse.json({ error: message }, { status: 400 });
   }
-
-  const result = await prisma.room.updateMany({
-    where: { id: { in: roomIds }, hotelId: session.user.hotelId },
-    data: { housekeeperId },
-  });
-
-  return NextResponse.json({ success: true, assigned: result.count });
 }

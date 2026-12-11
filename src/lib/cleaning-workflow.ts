@@ -1,4 +1,4 @@
-import { CleaningWorkflow } from "@prisma/client";
+import { CleaningStyle, CleaningWorkflow } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 
 export const CLEANING_WORKFLOW_OPTIONS = [
@@ -22,6 +22,22 @@ export async function getHotelCleaningWorkflow(hotelId: string): Promise<Cleanin
     select: { cleaningWorkflow: true },
   });
   return hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT;
+}
+
+export async function getHotelHousekeepingSettings(hotelId: string) {
+  const hotel = await prisma.hotel.findUnique({
+    where: { id: hotelId },
+    select: {
+      cleaningWorkflow: true,
+      cleaningStyle: true,
+      protectCleanThroughCheckout: true,
+    },
+  });
+  return {
+    cleaningWorkflow: hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT,
+    cleaningStyle: hotel?.cleaningStyle ?? CleaningStyle.SOLO,
+    protectCleanThroughCheckout: hotel?.protectCleanThroughCheckout !== false,
+  };
 }
 
 export function housekeeperFinishAction(workflow: CleaningWorkflow): "mark_clean" | "ready_to_inspect" {

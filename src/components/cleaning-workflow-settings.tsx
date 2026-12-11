@@ -2,25 +2,30 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CleaningWorkflow } from "@prisma/client";
+import { CleaningStyle, CleaningWorkflow } from "@prisma/client";
 import { CLEANING_WORKFLOW_OPTIONS } from "@/lib/cleaning-workflow";
+import { CLEANING_STYLE_OPTIONS } from "@/lib/cleaning-style";
 import { cn } from "@/lib/utils";
 
 export function CleaningWorkflowSettings({
   initialWorkflow,
+  initialStyle = CleaningStyle.SOLO,
   initialProtectCleanThroughCheckout = true,
 }: {
   initialWorkflow: CleaningWorkflow;
+  initialStyle?: CleaningStyle;
   initialProtectCleanThroughCheckout?: boolean;
 }) {
   const router = useRouter();
   const [workflow, setWorkflow] = useState(initialWorkflow);
+  const [style, setStyle] = useState(initialStyle);
   const [protectCheckout, setProtectCheckout] = useState(initialProtectCleanThroughCheckout);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   async function save(payload: {
     cleaningWorkflow?: CleaningWorkflow;
+    cleaningStyle?: CleaningStyle;
     protectCleanThroughCheckout?: boolean;
   }) {
     setBusy(true);
@@ -37,6 +42,7 @@ export function CleaningWorkflowSettings({
       return;
     }
     if (payload.cleaningWorkflow) setWorkflow(payload.cleaningWorkflow);
+    if (payload.cleaningStyle) setStyle(payload.cleaningStyle);
     if (payload.protectCleanThroughCheckout != null) {
       setProtectCheckout(Boolean(data.protectCleanThroughCheckout));
     }
@@ -49,31 +55,60 @@ export function CleaningWorkflowSettings({
       <div>
         <h2 className="font-semibold">Housekeeping workflow</h2>
         <p className="text-sm text-muted-foreground">
-          Choose how finished rooms reach the PMS for this hotel.
+          Choose how rooms are assigned and how finished rooms reach the PMS.
         </p>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        {CLEANING_WORKFLOW_OPTIONS.map((option) => {
-          const selected = workflow === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              disabled={busy}
-              onClick={() => save({ cleaningWorkflow: option.value })}
-              className={cn(
-                "rounded-xl border p-4 text-left transition disabled:opacity-50",
-                selected
-                  ? "border-primary bg-primary/5 ring-1 ring-primary"
-                  : "border-border hover:bg-muted/50"
-              )}
-            >
-              <p className="font-medium">{option.label}</p>
-              <p className="mt-1 text-sm text-muted-foreground">{option.description}</p>
-            </button>
-          );
-        })}
+      <div>
+        <h3 className="mb-2 text-sm font-medium">Assignment style</h3>
+        <div className="grid gap-3 md:grid-cols-2">
+          {CLEANING_STYLE_OPTIONS.map((option) => {
+            const selected = style === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                disabled={busy}
+                onClick={() => save({ cleaningStyle: option.value })}
+                className={cn(
+                  "rounded-xl border p-4 text-left transition disabled:opacity-50",
+                  selected
+                    ? "border-primary bg-primary/5 ring-1 ring-primary"
+                    : "border-border hover:bg-muted/50"
+                )}
+              >
+                <p className="font-medium">{option.label}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{option.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <h3 className="mb-2 text-sm font-medium">Finish workflow</h3>
+        <div className="grid gap-3 md:grid-cols-2">
+          {CLEANING_WORKFLOW_OPTIONS.map((option) => {
+            const selected = workflow === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                disabled={busy}
+                onClick={() => save({ cleaningWorkflow: option.value })}
+                className={cn(
+                  "rounded-xl border p-4 text-left transition disabled:opacity-50",
+                  selected
+                    ? "border-primary bg-primary/5 ring-1 ring-primary"
+                    : "border-border hover:bg-muted/50"
+                )}
+              >
+                <p className="font-medium">{option.label}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{option.description}</p>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="rounded-xl border border-border bg-muted/30 p-4">

@@ -15,6 +15,7 @@ import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNoteFeed } from "@/components/room-desk-note-feed";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
+import { assignmentLabel, getHotelCleaningStyle, taskRoleForUser } from "@/lib/cleaning-style";
 
 const LINEN_CATEGORIES = ["Towels", "Pillows", "Sheets", "Blankets"];
 
@@ -30,11 +31,12 @@ export default async function MobileRoomPage({
   const session = await requireAuth(undefined, "/login?callbackUrl=/m");
   const { id } = await params;
   const query = await searchParams;
-  const [room, pmsProvider, deskNotes, cleaningWorkflow, amenities] = await Promise.all([
+  const [room, pmsProvider, deskNotes, cleaningWorkflow, cleaningStyle, amenities] = await Promise.all([
     getRoomById(id, session.user.hotelId),
     activePortalProvider(session.user.hotelId),
     getRoomDeskNotes(session.user.hotelId, [id]),
     getHotelCleaningWorkflow(session.user.hotelId),
+    getHotelCleaningStyle(session.user.hotelId),
     prisma.inventoryItem.findMany({
       where: {
         hotelId: session.user.hotelId,
@@ -46,6 +48,7 @@ export default async function MobileRoomPage({
   ]);
   if (!room) notFound();
   const cfg = ROOM_STATUS_CONFIG[room.status];
+  const myRole = taskRoleForUser(room, session.user.id, cleaningStyle);
   const initialPanel = PANELS.includes(query.do as (typeof PANELS)[number])
     ? (query.do as (typeof PANELS)[number])
     : null;
@@ -81,7 +84,9 @@ export default async function MobileRoomPage({
         <span className={`rounded-full px-2 py-1 text-xs ${cfg.bg}`}>{pmsRoomLabel(room.status, room.guestStatus, pmsProvider)}</span>
       </div>
       <p className="text-sm text-muted-foreground">
-        Guest: {room.guestName || "—"} · {guestStayLabel(room.guestStatus, room.status).label} · HK: {room.housekeeper?.name || "Unassigned"} · Est. {room.estimatedMinutes} min
+        Guest: {room.guestName || "—"} · {guestStayLabel(room.guestStatus, room.status).label} · HK:{" "}
+        {assignmentLabel(room)} · Est. {room.estimatedMinutes} min
+        {myRole === "BEDS" ? " · Your job: Beds" : myRole === "REST" ? " · Your job: Rest of room" : ""}
       </p>
 
       <MobileRoomWork
@@ -92,6 +97,9 @@ export default async function MobileRoomPage({
         estimatedMinutes={room.estimatedMinutes}
         amenities={amenities}
         cleaningWorkflow={cleaningWorkflow}
+        taskRole={myRole}
+        bedsCompletedAt={room.bedsCompletedAt}
+        restCompletedAt={room.restCompletedAt}
         initialPanel={initialPanel}
       />
 

@@ -135,8 +135,9 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
         hotelId,
         roomId: room.id,
         roomNumber: room.number,
-        housekeeperId: room.housekeeperId,
-        housekeeperName: room.housekeeper?.name ?? session.housekeeperName,
+        housekeeperId: session.housekeeperId ?? room.housekeeperId,
+        housekeeperName: session.housekeeperName ?? room.housekeeper?.name ?? null,
+        taskRole: session.taskRole,
         businessDate: current,
         startedAt: now,
       },
@@ -210,8 +211,23 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
   // Night audit: clear every housekeeper assignment so morning starts with a fresh list.
   // Day snapshots above still keep who was assigned when the day closed.
   const cleared = await prisma.room.updateMany({
-    where: { hotelId, housekeeperId: { not: null } },
-    data: { housekeeperId: null, isRush: false, priority: 0 },
+    where: {
+      hotelId,
+      OR: [
+        { housekeeperId: { not: null } },
+        { bedHousekeeperId: { not: null } },
+        { restHousekeeperId: { not: null } },
+      ],
+    },
+    data: {
+      housekeeperId: null,
+      bedHousekeeperId: null,
+      restHousekeeperId: null,
+      bedsCompletedAt: null,
+      restCompletedAt: null,
+      isRush: false,
+      priority: 0,
+    },
   });
   const clearedPublic = await prisma.publicArea.updateMany({
     where: { hotelId, housekeeperId: { not: null } },
