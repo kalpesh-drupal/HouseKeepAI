@@ -64,6 +64,14 @@ export default async function ReportsPage({
       Minutes: row.totalMinutes,
       Average: row.avgMinutes,
     })),
+    ...data.cleaningTimingRows.map((row) => ({
+      Type: row.kind === "public" ? "Public clean" : "Room clean",
+      Date: row.date,
+      Name: `${row.label} · ${row.housekeeperName}`,
+      Detail: `${row.outcomeLabel} · start ${row.startedLabel} · finish ${row.finishedLabel}`,
+      Minutes: row.durationSeconds != null ? Math.round(row.durationSeconds / 60) : "",
+      Average: "",
+    })),
     ...data.roomRows.map((row) => ({
       Type: "Room",
       Date: row.date,
@@ -179,6 +187,51 @@ export default async function ReportsPage({
                     <td className="py-2 pr-4">{formatDuration(row.totalSeconds)}</td>
                     <td className="py-2 pr-4">{row.avgMinutes}m</td>
                     <td className="py-2">{row.unfinished}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-6">
+        <h2 className="mb-1 font-semibold">Cleaning times by housekeeper</h2>
+        <p className="mb-4 text-sm text-muted-foreground">
+          Start cleaning and finish times (marked clean or ready to inspect) in the hotel timezone.
+          Filter by employee above to focus on one housekeeper.
+        </p>
+        {data.cleaningTimingRows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No cleaning sessions in this period. Times appear after housekeepers click Start cleaning.
+          </p>
+        ) : (
+          <div className="max-h-[36rem] overflow-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="sticky top-0 bg-card text-muted-foreground">
+                <tr>
+                  <th className="py-2 pr-4 font-medium">Housekeeper</th>
+                  <th className="py-2 pr-4 font-medium">Room / area</th>
+                  <th className="py-2 pr-4 font-medium">Started</th>
+                  <th className="py-2 pr-4 font-medium">Finished</th>
+                  <th className="py-2 pr-4 font-medium">Result</th>
+                  <th className="py-2 font-medium">Duration</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.cleaningTimingRows.map((row, index) => (
+                  <tr
+                    key={`${row.kind}-${row.label}-${row.startedAt.toISOString()}-${index}`}
+                    className="border-t border-border"
+                  >
+                    <td className="py-2 pr-4 font-medium">{row.housekeeperName}</td>
+                    <td className="py-2 pr-4">
+                      {row.kind === "public" ? row.label : `Room ${row.label}`}
+                    </td>
+                    <td className="py-2 pr-4">{row.startedLabel}</td>
+                    <td className="py-2 pr-4">{row.finishedLabel}</td>
+                    <td className="py-2 pr-4">{row.outcomeLabel}</td>
+                    <td className="py-2">{row.durationLabel}</td>
                   </tr>
                 ))}
               </tbody>

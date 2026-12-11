@@ -143,3 +143,13 @@ export function formatDuration(seconds: number) {
   if (hours === 0) return `${minutes}m`;
   return `${hours}h ${minutes}m`;
 }
+
+/** Clock time in the hotel timezone, e.g. 9:42 AM. */
+export function formatHotelTime(value: Date | null | undefined, timezone?: string | null) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: hotelTimezone(timezone),
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(value);
+}

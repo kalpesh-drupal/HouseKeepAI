@@ -5,6 +5,8 @@ import {
   businessDateFromKey,
   businessDateKey,
   formatBusinessDate,
+  formatDuration,
+  formatHotelTime,
   periodBusinessRange,
   periodInstantRange,
   type ReportPeriod,
@@ -643,6 +645,57 @@ export async function getReportData(
   const totalSeconds = finished.reduce((sum, session) => sum + (session.durationSeconds ?? 0), 0);
   const scored = inspections.filter((inspection) => inspection.score != null);
 
+  const outcomeLabel = (outcome: CleaningOutcome | null) => {
+    if (outcome === CleaningOutcome.CLEAN) return "Marked clean";
+    if (outcome === CleaningOutcome.READY_TO_INSPECT) return "Ready to inspect";
+    if (outcome === CleaningOutcome.UNFINISHED) return "Unfinished";
+    if (outcome === CleaningOutcome.RESTARTED) return "Restarted";
+    return "In progress";
+  };
+
+  const zone = hotel?.timezone;
+  const cleaningTimingRows = [
+    ...sessions.map((session) => ({
+      kind: "room" as const,
+      label: session.roomNumber,
+      date: businessDateKey(session.businessDate),
+      housekeeperId: session.housekeeperId,
+      housekeeperName: session.housekeeperName || "Unassigned",
+      startedAt: session.startedAt,
+      finishedAt: session.finishedAt,
+      startedLabel: formatHotelTime(session.startedAt, zone),
+      finishedLabel: formatHotelTime(session.finishedAt, zone),
+      outcome: session.outcome,
+      outcomeLabel: outcomeLabel(session.outcome),
+      durationSeconds: session.durationSeconds,
+      durationLabel:
+        session.durationSeconds != null ? formatDuration(session.durationSeconds) : "—",
+    })),
+    ...publicSessions.map((session) => ({
+      kind: "public" as const,
+      label: session.name,
+      date: businessDateKey(session.businessDate),
+      housekeeperId: session.housekeeperId,
+      housekeeperName: session.housekeeperName || "Unassigned",
+      startedAt: session.startedAt,
+      finishedAt: session.finishedAt,
+      startedLabel: formatHotelTime(session.startedAt, zone),
+      finishedLabel: formatHotelTime(session.finishedAt, zone),
+      outcome: session.outcome,
+      outcomeLabel: outcomeLabel(session.outcome),
+      durationSeconds: session.durationSeconds,
+      durationLabel:
+        session.durationSeconds != null ? formatDuration(session.durationSeconds) : "—",
+    })),
+  ]
+    .filter((row) => !employeeId || row.housekeeperId === employeeId)
+    .filter((row) => row.outcome !== CleaningOutcome.RESTARTED)
+    .sort((a, b) => {
+      const byName = a.housekeeperName.localeCompare(b.housekeeperName);
+      if (byName) return byName;
+      return a.startedAt.getTime() - b.startedAt.getTime();
+    });
+
   return {
     period,
     date: businessDateKey(anchor),
@@ -655,6 +708,7 @@ export async function getReportData(
     roomCount: roomRecords.length,
     roomRows: period === "day" ? roomRecords : [],
     publicAreaRows: period === "day" ? publicAreaRecords : [],
+    cleaningTimingRows,
     employeeRows: [...employeeStats.values()]
       .map((row) => ({
         ...row,
