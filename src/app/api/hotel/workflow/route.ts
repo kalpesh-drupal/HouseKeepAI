@@ -16,11 +16,12 @@ export async function GET() {
 
   const hotel = await prisma.hotel.findUnique({
     where: { id: session.user.hotelId },
-    select: { cleaningWorkflow: true },
+    select: { cleaningWorkflow: true, protectCleanThroughCheckout: true },
   });
   return NextResponse.json({
     success: true,
     cleaningWorkflow: hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT,
+    protectCleanThroughCheckout: hotel?.protectCleanThroughCheckout !== false,
   });
 }
 
@@ -32,16 +33,36 @@ export async function PUT(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => ({}));
-  const workflow = String(body.cleaningWorkflow || "");
-  if (workflow !== CleaningWorkflow.DIRECT && workflow !== CleaningWorkflow.INSPECT) {
-    return NextResponse.json({ error: "Choose Direct to PMS or Inspect before PMS" }, { status: 400 });
+  const data: {
+    cleaningWorkflow?: CleaningWorkflow;
+    protectCleanThroughCheckout?: boolean;
+  } = {};
+
+  if (body.cleaningWorkflow != null) {
+    const workflow = String(body.cleaningWorkflow || "");
+    if (workflow !== CleaningWorkflow.DIRECT && workflow !== CleaningWorkflow.INSPECT) {
+      return NextResponse.json({ error: "Choose Direct to PMS or Inspect before PMS" }, { status: 400 });
+    }
+    data.cleaningWorkflow = workflow;
+  }
+
+  if (body.protectCleanThroughCheckout != null) {
+    data.protectCleanThroughCheckout = Boolean(body.protectCleanThroughCheckout);
+  }
+
+  if (!Object.keys(data).length) {
+    return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
   }
 
   const hotel = await prisma.hotel.update({
     where: { id: session.user.hotelId },
-    data: { cleaningWorkflow: workflow },
-    select: { cleaningWorkflow: true },
+    data,
+    select: { cleaningWorkflow: true, protectCleanThroughCheckout: true },
   });
 
-  return NextResponse.json({ success: true, cleaningWorkflow: hotel.cleaningWorkflow });
+  return NextResponse.json({
+    success: true,
+    cleaningWorkflow: hotel.cleaningWorkflow,
+    protectCleanThroughCheckout: hotel.protectCleanThroughCheckout,
+  });
 }

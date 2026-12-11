@@ -176,6 +176,8 @@ model Hotel {
   businessDate DateTime?
   /// DIRECT: HK Mark clean writes PMS. INSPECT: HK sends for inspection; EH Mark clean writes PMS.
   cleaningWorkflow CleaningWorkflow @default(DIRECT)
+  /// Delay PMS Clean while occupied; after checkout Dirty, re-apply Clean if already cleaned today.
+  protectCleanThroughCheckout Boolean @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -259,6 +261,10 @@ model Room {
   priority        Int            @default(0)
   manualLock      Boolean        @default(false)
   cleaningStartedAt DateTime?
+  /// When HouseKeepAI last marked this room clean (for checkout Dirty protection).
+  lastAppCleanAt  DateTime?
+  /// True when Mark Clean is waiting until the guest is vacant before writing PMS.
+  pmsCleanDeferred Boolean       @default(false)
   hotelId         String
   housekeeperId   String?
   inspectorId     String?

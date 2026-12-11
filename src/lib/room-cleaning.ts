@@ -1,9 +1,9 @@
-import { CleaningStatus, RoomStatus, UserRole } from "@prisma/client";
+import { CleaningStatus, GuestStayStatus, RoomStatus, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { INSPECTION_CHECKLIST_ITEMS } from "@/lib/utils";
 import { resetRoomChecklist } from "@/lib/room-inventory";
 import { finishCleaningSession } from "@/lib/cleaning-log";
-import { enqueuePortalMarkClean, schedulePortalWriteProcessing } from "@/lib/pms/portal-write";
+import { enqueuePortalMarkCleanWhenReady } from "@/lib/pms/clean-hold";
 
 type RoomWork = {
   id: string;
@@ -11,6 +11,7 @@ type RoomWork = {
   number: string;
   status: RoomStatus;
   cleaningStatus: CleaningStatus;
+  guestStatus: GuestStayStatus;
   housekeeperId: string | null;
   inspectorId: string | null;
   cleaningStartedAt: Date | null;
@@ -88,13 +89,13 @@ export async function markRoomClean(room: RoomWork, actorId: string, actorIsStaf
       housekeeperId: claimingFinish ? claimHousekeeper(room, actorId, actorIsStaff) : room.housekeeperId,
     },
   });
-  // Mark Clean → portal write-back when SkyTouch and/or SynXis portal is enabled (opt-in).
-  await enqueuePortalMarkClean({
+  // Vacant → write PMS now. Still occupied → defer until checkout (then re-apply Clean).
+  await enqueuePortalMarkCleanWhenReady({
     hotelId: room.hotelId,
     roomId: room.id,
     roomNumber: room.number,
+    guestStatus: room.guestStatus,
   });
-  schedulePortalWriteProcessing(room.hotelId);
 }
 
 export async function markRoomReadyToInspect(room: RoomWork, actorId: string, actorIsStaff: boolean) {
@@ -149,6 +150,8 @@ export async function sendRoomBackDirty(room: RoomWork) {
       cleaningStatus: CleaningStatus.INSPECTION_FAILED,
       manualLock: true,
       cleaningStartedAt: null,
+      pmsCleanDeferred: false,
+      lastAppCleanAt: null,
     },
   });
   await resetRoomChecklist(room.id);
@@ -165,6 +168,8 @@ export async function markRoomDirty(room: RoomWork) {
       cleaningStatus: CleaningStatus.NOT_STARTED,
       manualLock: true,
       cleaningStartedAt: null,
+      pmsCleanDeferred: false,
+      lastAppCleanAt: null,
     },
   });
   await resetRoomChecklist(room.id);

@@ -28,7 +28,7 @@ export default async function SettingsPage() {
     }),
     prisma.hotel.findUnique({
       where: { id: session.user.hotelId },
-      select: { cleaningWorkflow: true },
+      select: { cleaningWorkflow: true, protectCleanThroughCheckout: true },
     }),
   ]);
   const canManageUsers =
@@ -58,6 +58,7 @@ export default async function SettingsPage() {
 
       <CleaningWorkflowSettings
         initialWorkflow={hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT}
+        initialProtectCleanThroughCheckout={hotel?.protectCleanThroughCheckout !== false}
       />
 
       <section className="space-y-3">

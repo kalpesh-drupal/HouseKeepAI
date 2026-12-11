@@ -6,6 +6,7 @@ import { agentOwnsHotel } from "@/lib/pms/agent-fleet";
 import { writeSkyTouchBoardConditions } from "@/lib/pms/skytouch-portal";
 import { writeSynxisRoomsClean } from "@/lib/pms/synxis-portal";
 import type { ImapOtpConfig } from "@/lib/pms/email-otp";
+import { hotelProtectsCleanThroughCheckout, isGuestOccupying } from "@/lib/pms/clean-hold";
 
 /** Providers that can receive Mark Clean portal write-back when portalEnabled. */
 const PORTAL_WRITE_PROVIDERS = [PmsProvider.SKYTOUCH, PmsProvider.SYNXIS] as const;
@@ -343,7 +344,39 @@ async function processProviderWrites(opts: {
     const latestByRoom = new Map<string, (typeof jobs)[number]>();
     for (const job of jobs) latestByRoom.set(job.roomNumber, job);
 
-    const jobIds = jobs.map((j) => j.id);
+    // Do not write Clean/Ready to PMS while the guest is still occupying the room.
+    const protect = await hotelProtectsCleanThroughCheckout(hid);
+    if (protect) {
+      const roomRows = await prisma.room.findMany({
+        where: { hotelId: hid, number: { in: [...latestByRoom.keys()] } },
+        select: { number: true, guestStatus: true },
+      });
+      for (const room of roomRows) {
+        if (!isGuestOccupying(room.guestStatus)) continue;
+        const job = latestByRoom.get(room.number);
+        if (!job) continue;
+        await prisma.pmsWriteJob.update({
+          where: { id: job.id },
+          data: {
+            status: PmsWriteJobStatus.PENDING,
+            lastError: "Waiting for PMS checkout before Mark Clean write-back",
+          },
+        });
+        await prisma.room.updateMany({
+          where: { hotelId: hid, number: room.number },
+          data: { pmsCleanDeferred: true },
+        });
+        latestByRoom.delete(room.number);
+        console.info(
+          `[portal-write] hold Mark Clean room=${room.number} until vacant (guest still occupying)`
+        );
+      }
+    }
+
+    if (!latestByRoom.size) continue;
+
+    const readyJobs = [...latestByRoom.values()];
+    const jobIds = readyJobs.map((j) => j.id);
     await prisma.pmsWriteJob.updateMany({
       where: { id: { in: jobIds } },
       data: { status: PmsWriteJobStatus.RUNNING, attempts: { increment: 1 } },
@@ -353,6 +386,7 @@ async function processProviderWrites(opts: {
     let hotelFailed = 0;
     try {
       const result = await opts.write(connection, password, [...latestByRoom.keys()]);
+      const jobs = readyJobs;
 
       for (const job of jobs) {
         const latest = latestByRoom.get(job.roomNumber);

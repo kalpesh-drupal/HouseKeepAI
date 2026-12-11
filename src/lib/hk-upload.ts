@@ -4,6 +4,12 @@ import { CLEANING_STAFF_ROLES, DEFAULT_CHECKLIST_ITEMS } from "@/lib/utils";
 import { resetRoomChecklist } from "@/lib/room-inventory";
 import { getReportPms, normalizeReportKey, type ReportPmsProfile } from "@/lib/pms/report-catalog";
 import { calendarDayKey, isStayoverRoom } from "@/lib/stay";
+import {
+  cleanHoldUpdateData,
+  flushDeferredPortalMarkCleans,
+  shouldHoldCleanAgainstCheckoutDirty,
+} from "@/lib/pms/clean-hold";
+import { enqueuePortalMarkClean, schedulePortalWriteProcessing } from "@/lib/pms/portal-write";
 
 export type HkListRow = {
   roomNumber: string;
@@ -851,6 +857,7 @@ export async function applyHkListRows(
   let unassigned = 0;
   let markedDirty = 0;
   let markedClean = 0;
+  let reapplyClean = 0;
   let statusApplied = 0;
   let statusMissing = 0;
   let maxFloor = hotel?.floors ?? 1;
@@ -1059,13 +1066,43 @@ export async function applyHkListRows(
       }
     }
 
-    if (status === RoomStatus.VACANT_DIRTY) markedDirty += 1;
-    if (status === RoomStatus.VACANT_CLEAN || status === RoomStatus.INSPECTED) markedClean += 1;
+    const holdClean = await shouldHoldCleanAgainstCheckoutDirty({
+      hotelId,
+      previousGuestStatus: room.guestStatus,
+      previousStatus: room.status,
+      incomingStatus: status,
+      incomingGuestStatus: parsed.guest,
+      lastAppCleanAt: room.lastAppCleanAt,
+      pmsCleanDeferred: room.pmsCleanDeferred,
+      protectCleanThroughCheckout: hotel?.protectCleanThroughCheckout !== false,
+      timezone: hotel?.timezone || "America/Chicago",
+      openBusinessDate: hotel?.businessDate ?? null,
+    });
+
+    let nextStatus = status;
+    let nextCleaning = cleaningStatus;
+    let heldClean = false;
+    if (holdClean) {
+      nextStatus = RoomStatus.VACANT_CLEAN;
+      nextCleaning = CleaningStatus.COMPLETED;
+      heldClean = true;
+      markedClean += 1;
+      warnings.push(
+        `Room ${roomNumber}: kept Clean after checkout Dirty (cleaned in HouseKeepAI before PMS checkout)`
+      );
+    } else {
+      if (status === RoomStatus.VACANT_DIRTY) markedDirty += 1;
+      if (status === RoomStatus.VACANT_CLEAN || status === RoomStatus.INSPECTED) markedClean += 1;
+    }
 
     await prisma.room.update({
       where: { id: room.id },
       data: {
-        ...(status ? { status, cleaningStatus: cleaningStatus ?? CleaningStatus.NOT_STARTED } : {}),
+        ...(heldClean
+          ? cleanHoldUpdateData()
+          : nextStatus
+            ? { status: nextStatus, cleaningStatus: nextCleaning ?? CleaningStatus.NOT_STARTED }
+            : {}),
         ...(parsed.guest ? { guestStatus: parsed.guest } : {}),
         ...(row.roomType ? { type: roomType } : {}),
         ...(housekeeperId !== undefined ? { housekeeperId } : {}),
@@ -1078,11 +1115,23 @@ export async function applyHkListRows(
         manualLock: true,
       },
     });
-    if (status === RoomStatus.VACANT_DIRTY) {
+    if (heldClean) {
+      await enqueuePortalMarkClean({
+        hotelId,
+        roomId: room.id,
+        roomNumber: room.number,
+      });
+      reapplyClean += 1;
+    } else if (nextStatus === RoomStatus.VACANT_DIRTY) {
       await resetRoomChecklist(room.id);
     }
     updated += 1;
   }
+
+  if (reapplyClean > 0) {
+    schedulePortalWriteProcessing(hotelId);
+  }
+  await flushDeferredPortalMarkCleans(hotelId);
 
   return {
     updated,
