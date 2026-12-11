@@ -1,14 +1,19 @@
 import { requireAuth } from "@/lib/session";
-import { UserRole } from "@prisma/client";
+import { CleaningWorkflow, UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { UsersAdminPanel } from "@/components/users-admin-panel";
 import Link from "next/link";
 import { NotificationToggle } from "@/components/notification-toggle";
 import { ChangePasswordForm } from "@/components/change-password-form";
+import { CleaningWorkflowSettings } from "@/components/cleaning-workflow-settings";
 
 export default async function SettingsPage() {
-  const session = await requireAuth([UserRole.OWNER, UserRole.GENERAL_MANAGER]);
-  const [users, rooms, connections, resetRequests] = await Promise.all([
+  const session = await requireAuth([
+    UserRole.OWNER,
+    UserRole.GENERAL_MANAGER,
+    UserRole.EXECUTIVE_HOUSEKEEPER,
+  ]);
+  const [users, rooms, connections, resetRequests, hotel] = await Promise.all([
     prisma.user.findMany({
       where: { hotelId: session.user.hotelId },
       select: { id: true, name: true, email: true, role: true, active: true },
@@ -21,13 +26,19 @@ export default async function SettingsPage() {
       include: { user: { select: { id: true, name: true, email: true, role: true, active: true } } },
       orderBy: { createdAt: "asc" },
     }),
+    prisma.hotel.findUnique({
+      where: { id: session.user.hotelId },
+      select: { cleaningWorkflow: true },
+    }),
   ]);
+  const canManageUsers =
+    session.user.role === UserRole.OWNER || session.user.role === UserRole.GENERAL_MANAGER;
 
   return (
     <div className="space-y-8">
       <div>
         <h1 className="text-3xl font-bold">Settings</h1>
-        <p className="text-muted-foreground">Users, roles, notifications, and production readiness</p>
+        <p className="text-muted-foreground">Users, roles, cleaning workflow, and production readiness</p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-3">
@@ -45,18 +56,24 @@ export default async function SettingsPage() {
         </div>
       </div>
 
+      <CleaningWorkflowSettings
+        initialWorkflow={hotel?.cleaningWorkflow ?? CleaningWorkflow.DIRECT}
+      />
+
       <section className="space-y-3">
         <h2 className="text-xl font-semibold">Your password</h2>
         <ChangePasswordForm />
       </section>
 
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">Users & Roles</h2>
-        <p className="text-sm text-muted-foreground">
-          Create staff logins and reset employee passwords. Tell them to sign in at the login page with the new password.
-        </p>
-        <UsersAdminPanel users={users} resetRequests={resetRequests.map((request) => request.user)} />
-      </section>
+      {canManageUsers && (
+        <section className="space-y-3">
+          <h2 className="text-xl font-semibold">Users & Roles</h2>
+          <p className="text-sm text-muted-foreground">
+            Create staff logins and reset employee passwords. Tell them to sign in at the login page with the new password.
+          </p>
+          <UsersAdminPanel users={users} resetRequests={resetRequests.map((request) => request.user)} />
+        </section>
+      )}
 
       <section className="rounded-2xl border border-border bg-card p-6 space-y-3">
         <h2 className="font-semibold">Browser notifications</h2>

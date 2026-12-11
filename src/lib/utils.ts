@@ -72,7 +72,12 @@ export const NAV_ITEMS = [
   { href: "/messages", label: "Messages", icon: "MessageSquare", roles: "all" as const },
   { href: "/account", label: "Account", icon: "KeyRound", roles: "all" as const },
   { href: "/staff", label: "Add Staff", icon: "UserPlus", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER] },
-  { href: "/settings", label: "Settings", icon: "Settings", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER] },
+  {
+    href: "/settings",
+    label: "Settings",
+    icon: "Settings",
+    roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER],
+  },
 ];
 
 export function getStockAlert(quantity: number, reorderThreshold: number, criticalThreshold: number) {

@@ -23,7 +23,7 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
   }
 
   const closing = hotel.businessDate;
-  const [rooms, publicAreas] = await Promise.all([
+  const [rooms, publicAreas, finishedRoomSessions, finishedPublicSessions] = await Promise.all([
     prisma.room.findMany({
       where: { hotelId },
       include: { housekeeper: { select: { name: true } } },
@@ -32,9 +32,52 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
       where: { hotelId, active: true },
       include: { housekeeper: { select: { name: true } } },
     }),
+    prisma.cleaningSession.findMany({
+      where: {
+        hotelId,
+        businessDate: closing,
+        outcome: { in: [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT] },
+      },
+      orderBy: { finishedAt: "desc" },
+      select: { roomId: true, housekeeperId: true, housekeeperName: true },
+    }),
+    prisma.publicAreaCleaningSession.findMany({
+      where: {
+        hotelId,
+        businessDate: closing,
+        outcome: { in: [CleaningOutcome.CLEAN] },
+      },
+      orderBy: { finishedAt: "desc" },
+      select: { publicAreaId: true, housekeeperId: true, housekeeperName: true },
+    }),
   ]);
 
+  const cleanerByRoomId = new Map<string, { housekeeperId: string | null; housekeeperName: string | null }>();
+  for (const session of finishedRoomSessions) {
+    if (!cleanerByRoomId.has(session.roomId)) {
+      cleanerByRoomId.set(session.roomId, {
+        housekeeperId: session.housekeeperId,
+        housekeeperName: session.housekeeperName,
+      });
+    }
+  }
+  const cleanerByPublicAreaId = new Map<
+    string,
+    { housekeeperId: string | null; housekeeperName: string | null }
+  >();
+  for (const session of finishedPublicSessions) {
+    if (!cleanerByPublicAreaId.has(session.publicAreaId)) {
+      cleanerByPublicAreaId.set(session.publicAreaId, {
+        housekeeperId: session.housekeeperId,
+        housekeeperName: session.housekeeperName,
+      });
+    }
+  }
+
   for (const room of rooms) {
+    const cleaner = cleanerByRoomId.get(room.id);
+    const housekeeperId = cleaner?.housekeeperId ?? room.housekeeperId;
+    const housekeeperName = cleaner?.housekeeperName ?? room.housekeeper?.name ?? null;
     await prisma.roomDaySnapshot.upsert({
       where: { roomId_businessDate: { roomId: room.id, businessDate: closing } },
       create: {
@@ -45,8 +88,8 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
         status: room.status,
         guestStatus: room.guestStatus,
         cleaningStatus: room.cleaningStatus,
-        housekeeperId: room.housekeeperId,
-        housekeeperName: room.housekeeper?.name ?? null,
+        housekeeperId,
+        housekeeperName,
         doNotDisturb: room.doNotDisturb,
         isRush: room.isRush,
         isVip: room.isVip,
@@ -59,8 +102,8 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
         status: room.status,
         guestStatus: room.guestStatus,
         cleaningStatus: room.cleaningStatus,
-        housekeeperId: room.housekeeperId,
-        housekeeperName: room.housekeeper?.name ?? null,
+        housekeeperId,
+        housekeeperName,
         doNotDisturb: room.doNotDisturb,
         isRush: room.isRush,
         isVip: room.isVip,
@@ -105,6 +148,9 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
   }
 
   for (const area of publicAreas) {
+    const cleaner = cleanerByPublicAreaId.get(area.id);
+    const housekeeperId = cleaner?.housekeeperId ?? area.housekeeperId;
+    const housekeeperName = cleaner?.housekeeperName ?? area.housekeeper?.name ?? null;
     await prisma.publicAreaDaySnapshot.upsert({
       where: { publicAreaId_businessDate: { publicAreaId: area.id, businessDate: closing } },
       create: {
@@ -114,16 +160,16 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
         kind: area.kind,
         businessDate: closing,
         status: area.status,
-        housekeeperId: area.housekeeperId,
-        housekeeperName: area.housekeeper?.name ?? null,
+        housekeeperId,
+        housekeeperName,
         notes: area.notes,
       },
       update: {
         name: area.name,
         kind: area.kind,
         status: area.status,
-        housekeeperId: area.housekeeperId,
-        housekeeperName: area.housekeeper?.name ?? null,
+        housekeeperId,
+        housekeeperName,
         notes: area.notes,
       },
     });

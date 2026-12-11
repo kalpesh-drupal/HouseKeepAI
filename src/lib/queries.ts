@@ -417,7 +417,6 @@ export async function getReportData(
         where: {
           hotelId,
           businessDate: { gte: from, lt: to },
-          ...(employeeId ? { housekeeperId: employeeId } : {}),
         },
         orderBy: [{ businessDate: "asc" }, { roomNumber: "asc" }],
       }),
@@ -425,14 +424,12 @@ export async function getReportData(
         where: {
           hotelId,
           businessDate: { gte: from, lt: to },
-          ...(employeeId ? { housekeeperId: employeeId } : {}),
         },
       }),
       prisma.publicAreaDaySnapshot.findMany({
         where: {
           hotelId,
           businessDate: { gte: from, lt: to },
-          ...(employeeId ? { housekeeperId: employeeId } : {}),
         },
         orderBy: [{ businessDate: "asc" }, { name: "asc" }],
       }),
@@ -440,7 +437,6 @@ export async function getReportData(
         where: {
           hotelId,
           businessDate: { gte: from, lt: to },
-          ...(employeeId ? { housekeeperId: employeeId } : {}),
         },
       }),
       prisma.inspection.findMany({
@@ -476,37 +472,85 @@ export async function getReportData(
         where: { hotelId, updatedAt: { gte: start, lt: end } },
       }),
       prisma.room.findMany({
-        where: { hotelId, ...(employeeId ? { housekeeperId: employeeId } : {}) },
+        where: { hotelId },
         include: { housekeeper: { select: { name: true } } },
         orderBy: { number: "asc" },
       }),
       prisma.publicArea.findMany({
-        where: { hotelId, active: true, ...(employeeId ? { housekeeperId: employeeId } : {}) },
+        where: { hotelId, active: true },
         include: { housekeeper: { select: { name: true } } },
         orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
       }),
     ]);
 
+  // Finished cleaning sessions are the source of truth for "who cleaned" that day.
+  const roomCleanerByDay = new Map<
+    string,
+    { housekeeperId: string | null; housekeeperName: string | null; finishedAt: number }
+  >();
+  for (const session of sessions) {
+    if (
+      !session.outcome ||
+      !FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number])
+    ) {
+      continue;
+    }
+    const key = `${businessDateKey(session.businessDate)}:${session.roomNumber}`;
+    const finishedAt = session.finishedAt?.getTime() ?? session.startedAt.getTime();
+    const existing = roomCleanerByDay.get(key);
+    if (!existing || finishedAt >= existing.finishedAt) {
+      roomCleanerByDay.set(key, {
+        housekeeperId: session.housekeeperId,
+        housekeeperName: session.housekeeperName,
+        finishedAt,
+      });
+    }
+  }
+  const publicCleanerByDay = new Map<
+    string,
+    { housekeeperId: string | null; housekeeperName: string | null; finishedAt: number }
+  >();
+  for (const session of publicSessions) {
+    if (session.outcome !== CleaningOutcome.CLEAN) continue;
+    const key = `${businessDateKey(session.businessDate)}:${session.name}`;
+    const finishedAt = session.finishedAt?.getTime() ?? session.startedAt.getTime();
+    const existing = publicCleanerByDay.get(key);
+    if (!existing || finishedAt >= existing.finishedAt) {
+      publicCleanerByDay.set(key, {
+        housekeeperId: session.housekeeperId,
+        housekeeperName: session.housekeeperName,
+        finishedAt,
+      });
+    }
+  }
+
   const savedOpen = snapshots.some((row) => businessDateKey(row.businessDate) === openKey);
-  const roomRecords = snapshots.map((row) => ({
-    date: businessDateKey(row.businessDate),
-    roomNumber: row.roomNumber,
-    status: row.status,
-    guestStatus: row.guestStatus,
-    housekeeperName: row.housekeeperName,
-    doNotDisturb: row.doNotDisturb,
-    notes: row.frontDeskNotes,
-    saved: true,
-    kind: "room" as const,
-  }));
+  let roomRecords = snapshots.map((row) => {
+    const date = businessDateKey(row.businessDate);
+    const cleaner = roomCleanerByDay.get(`${date}:${row.roomNumber}`);
+    return {
+      date,
+      roomNumber: row.roomNumber,
+      status: row.status,
+      guestStatus: row.guestStatus,
+      housekeeperId: cleaner?.housekeeperId ?? row.housekeeperId,
+      housekeeperName: cleaner?.housekeeperName ?? row.housekeeperName,
+      doNotDisturb: row.doNotDisturb,
+      notes: row.frontDeskNotes,
+      saved: true,
+      kind: "room" as const,
+    };
+  });
   if (openInPeriod && !savedOpen) {
     for (const room of liveRooms) {
+      const cleaner = roomCleanerByDay.get(`${openKey}:${room.number}`);
       roomRecords.push({
         date: openKey,
         roomNumber: room.number,
         status: room.status,
         guestStatus: room.guestStatus,
-        housekeeperName: room.housekeeper?.name ?? null,
+        housekeeperId: cleaner?.housekeeperId ?? room.housekeeperId,
+        housekeeperName: cleaner?.housekeeperName ?? room.housekeeper?.name ?? null,
         doNotDisturb: room.doNotDisturb,
         notes: room.frontDeskNotes,
         saved: false,
@@ -514,29 +558,42 @@ export async function getReportData(
       });
     }
   }
+  if (employeeId) {
+    roomRecords = roomRecords.filter((row) => row.housekeeperId === employeeId);
+  }
 
   const savedPublicOpen = publicSnapshots.some((row) => businessDateKey(row.businessDate) === openKey);
-  const publicAreaRecords = publicSnapshots.map((row) => ({
-    date: businessDateKey(row.businessDate),
-    name: row.name,
-    kind: row.kind,
-    status: row.status,
-    housekeeperName: row.housekeeperName,
-    notes: row.notes,
-    saved: true,
-  }));
+  let publicAreaRecords = publicSnapshots.map((row) => {
+    const date = businessDateKey(row.businessDate);
+    const cleaner = publicCleanerByDay.get(`${date}:${row.name}`);
+    return {
+      date,
+      name: row.name,
+      kind: row.kind,
+      status: row.status,
+      housekeeperId: cleaner?.housekeeperId ?? row.housekeeperId,
+      housekeeperName: cleaner?.housekeeperName ?? row.housekeeperName,
+      notes: row.notes,
+      saved: true,
+    };
+  });
   if (openInPeriod && !savedPublicOpen) {
     for (const area of livePublicAreas) {
+      const cleaner = publicCleanerByDay.get(`${openKey}:${area.name}`);
       publicAreaRecords.push({
         date: openKey,
         name: area.name,
         kind: area.kind,
         status: area.status,
-        housekeeperName: area.housekeeper?.name ?? null,
+        housekeeperId: cleaner?.housekeeperId ?? area.housekeeperId,
+        housekeeperName: cleaner?.housekeeperName ?? area.housekeeper?.name ?? null,
         notes: area.notes,
         saved: false,
       });
     }
+  }
+  if (employeeId) {
+    publicAreaRecords = publicAreaRecords.filter((row) => row.housekeeperId === employeeId);
   }
 
   const statusCounts = new Map<string, number>();
@@ -563,6 +620,7 @@ export async function getReportData(
     ensureEmployee(employee.id, employee.name);
   }
   for (const session of [...sessions, ...publicSessions]) {
+    if (employeeId && session.housekeeperId !== employeeId) continue;
     const row = ensureEmployee(session.housekeeperId || "unassigned", session.housekeeperName || "Unassigned");
     if (session.outcome === CleaningOutcome.UNFINISHED) row.unfinished += 1;
     if (
@@ -577,6 +635,7 @@ export async function getReportData(
 
   const finished = [...sessions, ...publicSessions].filter(
     (session) =>
+      (!employeeId || session.housekeeperId === employeeId) &&
       session.outcome &&
       FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
       session.durationSeconds != null

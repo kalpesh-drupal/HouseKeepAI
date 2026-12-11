@@ -2,7 +2,7 @@
 
 import { FormEvent, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CleaningStatus, RoomStatus } from "@prisma/client";
+import { CleaningStatus, CleaningWorkflow, RoomStatus } from "@prisma/client";
 import { Clock, Package, Search, Shirt, Wrench } from "lucide-react";
 import { offlineAwareFetch } from "@/lib/offline/queue";
 import { useI18n } from "@/lib/i18n/context";
@@ -31,6 +31,7 @@ export function MobileRoomWork({
   cleaningStatus,
   estimatedMinutes,
   amenities,
+  cleaningWorkflow = CleaningWorkflow.DIRECT,
   initialPanel = null,
 }: {
   roomId: string;
@@ -39,6 +40,7 @@ export function MobileRoomWork({
   cleaningStatus: CleaningStatus;
   estimatedMinutes: number;
   amenities: Amenity[];
+  cleaningWorkflow?: CleaningWorkflow;
   initialPanel?: Panel;
 }) {
   const router = useRouter();
@@ -72,13 +74,28 @@ export function MobileRoomWork({
   async function act(action: string) {
     setLoading(action);
     setError(null);
-    await offlineAwareFetch(`/api/rooms/${roomId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    setLoading(null);
-    router.refresh();
+    setMessage(null);
+    try {
+      const res = await offlineAwareFetch(`/api/rooms/${roomId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(
+          typeof data.error === "string"
+            ? data.error
+            : "Please click Start cleaning first, then mark the room clean."
+        );
+        return;
+      }
+      router.refresh();
+    } catch {
+      setError("Could not reach the server");
+    } finally {
+      setLoading(null);
+    }
   }
 
   async function submitPickup(kind: "linen" | "amenities") {
@@ -182,39 +199,42 @@ export function MobileRoomWork({
 
   const showStart = canStartCleaning(status, cleaningStatus);
   const showOutcome = canChooseCleanOutcome(status, cleaningStatus);
+  const inspectWorkflow = cleaningWorkflow === CleaningWorkflow.INSPECT;
+  const finishAction = inspectWorkflow ? "ready_to_inspect" : "mark_clean";
+  const finishLabel = inspectWorkflow ? t("readyToInspect") : t("markClean");
+  const finishClass = inspectWorkflow
+    ? "col-span-2 rounded-xl bg-amber-500 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
+    : "col-span-2 rounded-xl bg-green-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50";
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         {showStart && (
-          <button
-            type="button"
-            onClick={() => act("start_cleaning")}
-            disabled={!!loading}
-            className="col-span-2 rounded-xl bg-primary px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
-          >
-            {loading === "start_cleaning" ? "..." : t("startCleaning")}
-          </button>
-        )}
-        {showOutcome && (
           <>
             <button
               type="button"
-              onClick={() => act("mark_clean")}
+              onClick={() => act("start_cleaning")}
               disabled={!!loading}
-              className="rounded-xl bg-green-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
+              className="col-span-2 rounded-xl bg-primary px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
             >
-              {loading === "mark_clean" ? "..." : t("markClean")}
+              {loading === "start_cleaning" ? "..." : t("startCleaning")}
             </button>
-            <button
-              type="button"
-              onClick={() => act("ready_to_inspect")}
-              disabled={!!loading}
-              className="rounded-xl bg-amber-500 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
-            >
-              {loading === "ready_to_inspect" ? "..." : t("readyToInspect")}
-            </button>
+            <p className="col-span-2 text-xs text-muted-foreground">
+              {inspectWorkflow
+                ? "Click Start cleaning first. Then send ready to inspect."
+                : "Click Start cleaning first. Mark clean appears after you start."}
+            </p>
           </>
+        )}
+        {showOutcome && (
+          <button
+            type="button"
+            onClick={() => act(finishAction)}
+            disabled={!!loading}
+            className={finishClass}
+          >
+            {loading === finishAction ? "..." : finishLabel}
+          </button>
         )}
         {actions.map((action) => (
           <button

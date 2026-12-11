@@ -50,7 +50,10 @@ export function isDirtyForHousekeeping(status: RoomStatus, cleaningStatus: Clean
   return status === RoomStatus.VACANT_DIRTY || status === RoomStatus.CLEANING;
 }
 
-/** Dirty rooms and rooms already being cleaned can be marked clean or ready to inspect. */
+/**
+ * Housekeepers can mark clean / ready to inspect only after Start cleaning
+ * (room is CLEANING / IN_PROGRESS). Front desk can still force status elsewhere.
+ */
 export function canChooseCleanOutcome(status: RoomStatus, cleaningStatus: CleaningStatus) {
   if (
     status === RoomStatus.READY_TO_INSPECT ||
@@ -62,5 +65,5 @@ export function canChooseCleanOutcome(status: RoomStatus, cleaningStatus: Cleani
   ) {
     return false;
   }
-  return canStartCleaning(status, cleaningStatus) || canFinishCleaning(status, cleaningStatus);
+  return canFinishCleaning(status, cleaningStatus);
 }

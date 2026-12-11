@@ -16,12 +16,13 @@ import { RoomDeskNotes } from "@/components/room-desk-notes";
 import { PublicAreaAssignment } from "@/components/public-area-assignment";
 import { PublicAreaWork } from "@/components/public-area-work";
 import { listPublicAreas } from "@/lib/public-areas";
+import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 
 export default async function HousekeepingPage() {
   const session = await requireAuth();
   const canAssign = canAssignHousekeepers(session.user.role);
   const canInspect = canInspectRooms(session.user.role);
-  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas] = await Promise.all([
+  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow] = await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, session.user.role),
     canAssign
       ? prisma.user.findMany({
@@ -34,6 +35,7 @@ export default async function HousekeepingPage() {
     activePortalProvider(session.user.hotelId),
     getRoomDeskNotes(session.user.hotelId),
     listPublicAreas(session.user.hotelId),
+    getHotelCleaningWorkflow(session.user.hotelId),
   ]);
   const myRooms =
     session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
@@ -204,6 +206,7 @@ export default async function HousekeepingPage() {
                     roomId={room.id}
                     status={room.status}
                     cleaningStatus={room.cleaningStatus}
+                    cleaningWorkflow={cleaningWorkflow}
                   />
                   <div className="flex flex-wrap gap-2">
                   <Link href={`/rooms/${room.id}`} className="rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted">

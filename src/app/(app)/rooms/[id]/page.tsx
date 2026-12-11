@@ -14,12 +14,13 @@ import { RoomStayCue } from "@/components/room-stay-cue";
 import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNotes } from "@/components/room-desk-notes";
+import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 
 export default async function RoomDetailsPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireAuth();
   const { id } = await params;
   const canAssign = canAssignHousekeepers(session.user.role);
-  const [room, housekeepers, pmsProvider, deskNotes] = await Promise.all([
+  const [room, housekeepers, pmsProvider, deskNotes, cleaningWorkflow] = await Promise.all([
     getRoomById(id, session.user.hotelId),
     canAssign
       ? prisma.user.findMany({
@@ -30,6 +31,7 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
       : Promise.resolve([]),
     activePortalProvider(session.user.hotelId),
     getRoomDeskNotes(session.user.hotelId, [id]),
+    getHotelCleaningWorkflow(session.user.hotelId),
   ]);
 
   if (!room) notFound();
@@ -189,6 +191,7 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
         status={room.status}
         cleaningStatus={room.cleaningStatus}
         userRole={session.user.role}
+        cleaningWorkflow={cleaningWorkflow}
         isVip={room.isVip}
         isRush={room.isRush}
       />

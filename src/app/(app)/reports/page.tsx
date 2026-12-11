@@ -192,8 +192,8 @@ export default async function ReportsPage({
           <h2 className="mb-1 font-semibold">Room status</h2>
           <p className="mb-4 text-sm text-muted-foreground">
             {data.dayIsOpen
-              ? "This is the live board. It is saved automatically at 3:00 AM hotel time."
-              : "Saved at the 3:00 AM day close."}
+              ? "Live board for today. Cleaned by comes from each finished clean (not later reassignment)."
+              : "Saved at the 3:00 AM day close. Cleaned by is who finished the room that day."}
           </p>
           {data.roomRows.length === 0 ? (
             <p className="text-sm text-muted-foreground">No room record for this day.</p>
@@ -205,7 +205,7 @@ export default async function ReportsPage({
                     <th className="py-2 pr-4 font-medium">Room</th>
                     <th className="py-2 pr-4 font-medium">Status</th>
                     <th className="py-2 pr-4 font-medium">Guest</th>
-                    <th className="py-2 pr-4 font-medium">Housekeeper</th>
+                    <th className="py-2 pr-4 font-medium">Cleaned by</th>
                     <th className="py-2 font-medium">Notes</th>
                   </tr>
                 </thead>
@@ -233,7 +233,7 @@ export default async function ReportsPage({
         <div className="rounded-2xl border border-border bg-card p-6">
           <h2 className="mb-1 font-semibold">Public areas</h2>
           <p className="mb-4 text-sm text-muted-foreground">
-            Pool, bathrooms, laundry, hallways, stairways, and elevator — who cleaned them that day.
+            Who cleaned each public area that day (from finished cleans).
           </p>
           {data.publicAreaRows.length === 0 ? (
             <p className="text-sm text-muted-foreground">No public area record for this day.</p>
@@ -244,7 +244,7 @@ export default async function ReportsPage({
                   <tr>
                     <th className="py-2 pr-4 font-medium">Area</th>
                     <th className="py-2 pr-4 font-medium">Status</th>
-                    <th className="py-2 pr-4 font-medium">Housekeeper</th>
+                    <th className="py-2 pr-4 font-medium">Cleaned by</th>
                     <th className="py-2 font-medium">Notes</th>
                   </tr>
                 </thead>

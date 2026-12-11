@@ -70,6 +70,14 @@ enum CleaningOutcome {
   RESTARTED
 }
 
+/// How housekeepers finish a room before PMS write-back.
+enum CleaningWorkflow {
+  /// Housekeeper Mark clean → room clean + write PMS.
+  DIRECT
+  /// Housekeeper Ready to inspect → executive/inspector Mark clean → write PMS.
+  INSPECT
+}
+
 enum TicketPriority {
   LOW
   MEDIUM
@@ -166,6 +174,8 @@ model Hotel {
   timezone     String    @default("America/Chicago")
   /// Business date currently open. The previous day is saved at 3:00 AM.
   businessDate DateTime?
+  /// DIRECT: HK Mark clean writes PMS. INSPECT: HK sends for inspection; EH Mark clean writes PMS.
+  cleaningWorkflow CleaningWorkflow @default(DIRECT)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

@@ -13,15 +13,17 @@ import { RoomDeskNoteFeed } from "@/components/room-desk-note-feed";
 import { PublicAreaWork } from "@/components/public-area-work";
 import { listPublicAreas } from "@/lib/public-areas";
 import { isDirtyForHousekeeping, isOnInspectionList } from "@/lib/mobile-routes";
+import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 
 export default async function MobileHousekeepingPage() {
   const session = await requireAuth();
   const role = session.user.role;
-  const [loadedRooms, pmsProvider, deskNotes, publicAreas] = await Promise.all([
+  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow] = await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, role),
     activePortalProvider(session.user.hotelId),
     getLatestRoomDeskNotes(session.user.hotelId),
     listPublicAreas(session.user.hotelId),
+    getHotelCleaningWorkflow(session.user.hotelId),
   ]);
   const rooms = loadedRooms.filter((room) => {
     if (isOnInspectionList(room.status, room.cleaningStatus)) return false;
@@ -140,7 +142,12 @@ export default async function MobileHousekeepingPage() {
                   </div>
                 ))}
               </div>
-              <MobileRoomActions roomId={room.id} status={room.status} cleaningStatus={room.cleaningStatus} />
+              <MobileRoomActions
+                roomId={room.id}
+                status={room.status}
+                cleaningStatus={room.cleaningStatus}
+                cleaningWorkflow={cleaningWorkflow}
+              />
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Link
                   href={`/m/rooms/${room.id}?do=issue`}

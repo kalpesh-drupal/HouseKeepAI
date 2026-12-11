@@ -81,6 +81,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (role === UserRole.HOUSEKEEPER && area.housekeeperId && area.housekeeperId !== session.user.id) {
       return NextResponse.json({ error: "This public area is assigned to someone else" }, { status: 403 });
     }
+    if (area.status !== PublicAreaStatus.CLEANING) {
+      return NextResponse.json(
+        { error: "Please click Start cleaning first, then mark this area clean." },
+        { status: 400 }
+      );
+    }
     const housekeeperId =
       role === UserRole.HOUSEKEEPER || !area.housekeeperId ? session.user.id : area.housekeeperId;
     await finishPublicAreaCleaning({

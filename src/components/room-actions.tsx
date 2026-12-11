@@ -2,10 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CleaningStatus, RoomStatus, UserRole } from "@prisma/client";
+import { CleaningStatus, CleaningWorkflow, RoomStatus, UserRole } from "@prisma/client";
 import { Loader2 } from "lucide-react";
 import { offlineAwareFetch } from "@/lib/offline/queue";
-import { canChooseCleanOutcome } from "@/lib/mobile-routes";
+import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
 import { canInspectRooms, canSetRoomHkStatus } from "@/lib/utils";
 
 interface RoomActionsProps {
@@ -13,6 +13,7 @@ interface RoomActionsProps {
   status: RoomStatus;
   cleaningStatus: CleaningStatus;
   userRole: UserRole;
+  cleaningWorkflow?: CleaningWorkflow;
   isVip?: boolean;
   isRush?: boolean;
 }
@@ -29,38 +30,59 @@ export function RoomActions({
   status,
   cleaningStatus,
   userRole,
+  cleaningWorkflow = CleaningWorkflow.DIRECT,
   isVip,
   isRush,
 }: RoomActionsProps) {
   const router = useRouter();
   const [loading, setLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const canManage = MANAGER_ROLES.includes(userRole);
   const deskCanSet = canSetRoomHkStatus(userRole);
+  const isHousekeeper = userRole === UserRole.HOUSEKEEPER;
+  const inspectWorkflow = cleaningWorkflow === CleaningWorkflow.INSPECT;
+  const showStart = canStartCleaning(status, cleaningStatus);
   const showOutcome = canChooseCleanOutcome(status, cleaningStatus);
-  const awaitingInspection = status === RoomStatus.READY_TO_INSPECT || cleaningStatus === CleaningStatus.NEEDS_INSPECTION;
+  const awaitingInspection =
+    status === RoomStatus.READY_TO_INSPECT || cleaningStatus === CleaningStatus.NEEDS_INSPECTION;
 
   async function performAction(action: string) {
     setLoading(action);
-    await offlineAwareFetch(`/api/rooms/${roomId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    setLoading(null);
-    router.refresh();
+    setError(null);
+    try {
+      const res = await offlineAwareFetch(`/api/rooms/${roomId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(
+          typeof data.error === "string"
+            ? data.error
+            : "Please click Start cleaning first, then mark the room clean."
+        );
+        return;
+      }
+      router.refresh();
+    } catch {
+      setError("Could not reach the server");
+    } finally {
+      setLoading(null);
+    }
   }
 
   const buttons: { action: string; label: string; show: boolean }[] = [
     {
       action: "start_cleaning",
       label: "Start Cleaning",
-      show: status === RoomStatus.VACANT_DIRTY || cleaningStatus === CleaningStatus.NOT_STARTED,
+      show: showStart,
     },
     {
       action: "mark_clean",
       label: "Mark clean",
       show:
-        showOutcome ||
+        (showOutcome && (!isHousekeeper || !inspectWorkflow)) ||
         (awaitingInspection && canInspectRooms(userRole)) ||
         (deskCanSet && status !== RoomStatus.OUT_OF_INVENTORY),
     },
@@ -72,7 +94,7 @@ export function RoomActions({
     {
       action: "ready_to_inspect",
       label: "Ready to inspect",
-      show: showOutcome,
+      show: showOutcome && (!isHousekeeper || inspectWorkflow),
     },
     {
       action: "send_back",
@@ -89,6 +111,20 @@ export function RoomActions({
   return (
     <div className="rounded-2xl border border-border bg-card p-6">
       <h2 className="mb-4 font-semibold">Actions</h2>
+      {showStart && !deskCanSet && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Click <span className="font-medium text-foreground">Start cleaning</span> first
+          {isHousekeeper && inspectWorkflow
+            ? ", then send the room for inspection."
+            : ", then mark the room clean."}
+        </p>
+      )}
+      {isHousekeeper && inspectWorkflow && showOutcome && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          This property requires inspection. Send ready to inspect — the executive housekeeper marks clean to the PMS.
+        </p>
+      )}
+      {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-3">
         {buttons
           .filter((b) => b.show)

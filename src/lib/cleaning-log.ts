@@ -69,6 +69,8 @@ export async function finishCleaningSession(input: {
 
   if (open) {
     const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - open.startedAt.getTime()) / 1000));
+    // Prefer the assigned cleaner on the open session so later unassign/reassign
+    // cannot rewrite who cleaned the room for reports.
     const housekeeperId = open.housekeeperId ?? input.housekeeperId;
     await prisma.cleaningSession.updateMany({
       where: { id: open.id, finishedAt: null },
@@ -83,8 +85,9 @@ export async function finishCleaningSession(input: {
     return;
   }
 
-  if (!input.cleaningStartedAt) return;
-  const startedAt = input.cleaningStartedAt;
+  // Always write a finished session so desk mark-clean / ready-to-inspect still
+  // appears under the housekeeper for that business day.
+  const startedAt = input.cleaningStartedAt ?? finishedAt;
   const zone = await hotelZone(input.hotelId);
   const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000));
   await prisma.cleaningSession.create({

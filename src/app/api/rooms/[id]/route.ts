@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { CleaningStatus, RoomStatus } from "@prisma/client";
+import { CleaningStatus, CleaningWorkflow, RoomStatus, UserRole } from "@prisma/client";
 import {
   canEditRoomInventory,
   deleteHotelRoom,
@@ -23,10 +23,11 @@ import {
   markRoomReadyToInspect,
   sendRoomBackDirty,
 } from "@/lib/room-cleaning";
-import { canChooseCleanOutcome } from "@/lib/mobile-routes";
+import { canChooseCleanOutcome, canFinishCleaning } from "@/lib/mobile-routes";
 import { isStayoverRoom } from "@/lib/stay";
 import { beginCleaningSession } from "@/lib/cleaning-log";
 import { rollHotelDay } from "@/lib/day-roll";
+import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
@@ -104,7 +105,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     case "start_cleaning": {
       await rollHotelDay(session.user.hotelId);
       const startedAt = new Date();
-      const housekeeperId = isCleaningStaff(session.user.role) ? session.user.id : room.housekeeperId;
+      // Keep the assigned housekeeper for reporting. Only claim the room when
+      // the actor is the housekeeper or the room is still unassigned.
+      const housekeeperId =
+        session.user.role === UserRole.HOUSEKEEPER || !room.housekeeperId
+          ? session.user.id
+          : room.housekeeperId;
       await prisma.room.update({
         where: { id },
         data: {
@@ -130,6 +136,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     case "mark_clean": {
       const awaiting = isAwaitingInspection(room);
       const deskCanSet = canSetRoomHkStatus(session.user.role);
+      const workflow = await getHotelCleaningWorkflow(session.user.hotelId);
+      // Inspect workflow: housekeepers finish into the inspection queue, not PMS yet.
+      if (
+        workflow === CleaningWorkflow.INSPECT &&
+        !deskCanSet &&
+        !awaiting &&
+        session.user.role === UserRole.HOUSEKEEPER
+      ) {
+        if (!canFinishCleaning(room.status, room.cleaningStatus)) {
+          return NextResponse.json(
+            { error: "Please click Start cleaning first, then send the room for inspection." },
+            { status: 400 }
+          );
+        }
+        await markRoomReadyToInspect(room, session.user.id, true);
+        break;
+      }
       if (deskCanSet) {
         if (room.status === RoomStatus.OUT_OF_INVENTORY) {
           return NextResponse.json({ error: "Out-of-inventory rooms cannot be marked clean here" }, { status: 400 });
@@ -137,6 +160,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       } else {
         if (awaiting && !canInspectRooms(session.user.role)) {
           return NextResponse.json({ error: "Only the head housekeeper can mark this room clean" }, { status: 403 });
+        }
+        if (
+          !awaiting &&
+          !canFinishCleaning(room.status, room.cleaningStatus)
+        ) {
+          return NextResponse.json(
+            { error: "Please click Start cleaning first, then mark the room clean." },
+            { status: 400 }
+          );
         }
         if (!awaiting && !canChooseCleanOutcome(room.status, room.cleaningStatus)) {
           return NextResponse.json({ error: "This room cannot be marked clean right now" }, { status: 400 });
@@ -161,12 +193,33 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     case "ready_to_inspect":
-    case "request_inspection":
+    case "request_inspection": {
+      const workflow = await getHotelCleaningWorkflow(session.user.hotelId);
+      if (
+        workflow === CleaningWorkflow.DIRECT &&
+        session.user.role === UserRole.HOUSEKEEPER &&
+        !canSetRoomHkStatus(session.user.role)
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "This property uses Direct to PMS. Click Mark clean after Start cleaning — the room will update the PMS.",
+          },
+          { status: 400 }
+        );
+      }
+      if (!canFinishCleaning(room.status, room.cleaningStatus)) {
+        return NextResponse.json(
+          { error: "Please click Start cleaning first, then mark ready to inspect." },
+          { status: 400 }
+        );
+      }
       if (!canChooseCleanOutcome(room.status, room.cleaningStatus)) {
         return NextResponse.json({ error: "This room cannot be sent for inspection right now" }, { status: 400 });
       }
       await markRoomReadyToInspect(room, session.user.id, isCleaningStaff(session.user.role));
       break;
+    }
 
     case "send_back": {
       if (!canInspectRooms(session.user.role)) {

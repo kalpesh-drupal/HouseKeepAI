@@ -230,8 +230,8 @@ export async function finishPublicAreaCleaning(input: {
     return;
   }
 
-  if (!input.cleaningStartedAt) return;
-  const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - input.cleaningStartedAt.getTime()) / 1000));
+  const startedAt = input.cleaningStartedAt ?? finishedAt;
+  const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000));
   await prisma.publicAreaCleaningSession.create({
     data: {
       hotelId: input.hotelId,
@@ -239,8 +239,8 @@ export async function finishPublicAreaCleaning(input: {
       name: input.name,
       housekeeperId: input.housekeeperId,
       housekeeperName: await housekeeperName(input.housekeeperId),
-      businessDate: businessDate(input.cleaningStartedAt, await hotelZone(input.hotelId)),
-      startedAt: input.cleaningStartedAt,
+      businessDate: businessDate(startedAt, await hotelZone(input.hotelId)),
+      startedAt,
       finishedAt,
       durationSeconds,
       outcome: CleaningOutcome.CLEAN,
