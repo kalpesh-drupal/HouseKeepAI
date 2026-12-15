@@ -19,6 +19,11 @@ async function housekeeperName(housekeeperId: string | null | undefined) {
   return user?.name ?? null;
 }
 
+/** A second Start within this window of a Restarted row is the same clean, not a new one. */
+const RESTART_CHAIN_MS = 5000;
+/** Shorter than this, a second finished row is a duplicate tap, not another clean. */
+const DUPLICATE_CLEAN_SECONDS = 15;
+
 export async function beginCleaningSession(input: {
   hotelId: string;
   roomId: string;
@@ -26,26 +31,27 @@ export async function beginCleaningSession(input: {
   housekeeperId: string | null;
   startedAt?: Date;
   taskRole?: CleaningTaskRole;
-}) {
+}): Promise<{ resumed: boolean; startedAt: Date }> {
   const startedAt = input.startedAt ?? new Date();
   const taskRole = input.taskRole ?? CleaningTaskRole.SOLO;
-  const zone = await hotelZone(input.hotelId);
-  // Only restart open sessions for the same task role so a teammate starting
-  // beds does not wipe the rest-of-room person's in-progress session.
   const open = await prisma.cleaningSession.findMany({
     where: { roomId: input.roomId, finishedAt: null, taskRole },
+    orderBy: { startedAt: "asc" },
   });
-  for (const session of open) {
-    const durationSeconds = Math.max(
-      0,
-      Math.round((startedAt.getTime() - session.startedAt.getTime()) / 1000)
-    );
-    await prisma.cleaningSession.updateMany({
-      where: { id: session.id, finishedAt: null },
-      data: { finishedAt: startedAt, durationSeconds, outcome: CleaningOutcome.RESTARTED },
-    });
+  // Keep the original clock. A second Start (PMS flipped the room back to dirty,
+  // or the first request was retried) must not close the real clean as Restarted.
+  if (open.length > 0) {
+    const keep = open[0];
+    const extraIds = open.slice(1).map((session) => session.id);
+    if (extraIds.length) {
+      await prisma.cleaningSession.deleteMany({
+        where: { id: { in: extraIds }, finishedAt: null },
+      });
+    }
+    return { resumed: true, startedAt: keep.startedAt };
   }
 
+  const zone = await hotelZone(input.hotelId);
   await prisma.cleaningSession.create({
     data: {
       hotelId: input.hotelId,
@@ -58,6 +64,32 @@ export async function beginCleaningSession(input: {
       startedAt,
     },
   });
+  return { resumed: false, startedAt };
+}
+
+/**
+ * If Start was tapped again and the previous session was closed as Restarted
+ * a few seconds earlier, the clean really began at that earlier start.
+ */
+async function absorbImmediateRestart(roomId: string, taskRole: CleaningTaskRole, startedAt: Date) {
+  let cursor = startedAt;
+  const absorbed: string[] = [];
+  const rows = await prisma.cleaningSession.findMany({
+    where: { roomId, taskRole, outcome: CleaningOutcome.RESTARTED, finishedAt: { not: null } },
+    orderBy: { startedAt: "desc" },
+    take: 5,
+  });
+  for (const row of rows) {
+    if (!row.finishedAt) continue;
+    if (Math.abs(row.finishedAt.getTime() - cursor.getTime()) > RESTART_CHAIN_MS) break;
+    if (row.startedAt.getTime() >= cursor.getTime()) break;
+    cursor = row.startedAt;
+    absorbed.push(row.id);
+  }
+  if (absorbed.length) {
+    await prisma.cleaningSession.deleteMany({ where: { id: { in: absorbed } } });
+  }
+  return cursor;
 }
 
 export async function finishCleaningSession(input: {
@@ -78,16 +110,31 @@ export async function finishCleaningSession(input: {
   });
 
   if (open) {
-    const durationSeconds = Math.max(
-      0,
-      Math.round((finishedAt.getTime() - open.startedAt.getTime()) / 1000)
-    );
+    const startedAt = await absorbImmediateRestart(input.roomId, taskRole, open.startedAt);
+    const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000));
+    if (durationSeconds < DUPLICATE_CLEAN_SECONDS) {
+      const prior = await prisma.cleaningSession.findFirst({
+        where: {
+          roomId: input.roomId,
+          id: { not: open.id },
+          businessDate: open.businessDate,
+          outcome: { in: [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT, CleaningOutcome.RESTARTED] },
+          durationSeconds: { gte: DUPLICATE_CLEAN_SECONDS },
+        },
+        select: { id: true },
+      });
+      if (prior) {
+        await prisma.cleaningSession.deleteMany({ where: { id: open.id, finishedAt: null } });
+        return;
+      }
+    }
     // Prefer the assigned cleaner on the open session so later unassign/reassign
     // cannot rewrite who cleaned the room for reports.
     const housekeeperId = open.housekeeperId ?? input.housekeeperId;
     await prisma.cleaningSession.updateMany({
       where: { id: open.id, finishedAt: null },
       data: {
+        startedAt,
         finishedAt,
         durationSeconds,
         outcome,
@@ -103,6 +150,18 @@ export async function finishCleaningSession(input: {
   const startedAt = input.cleaningStartedAt ?? finishedAt;
   const zone = await hotelZone(input.hotelId);
   const durationSeconds = Math.max(0, Math.round((finishedAt.getTime() - startedAt.getTime()) / 1000));
+  if (durationSeconds < DUPLICATE_CLEAN_SECONDS) {
+    const prior = await prisma.cleaningSession.findFirst({
+      where: {
+        roomId: input.roomId,
+        businessDate: businessDate(startedAt, zone),
+        outcome: { in: [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT] },
+        durationSeconds: { gte: DUPLICATE_CLEAN_SECONDS },
+      },
+      select: { id: true },
+    });
+    if (prior) return;
+  }
   await prisma.cleaningSession.create({
     data: {
       hotelId: input.hotelId,

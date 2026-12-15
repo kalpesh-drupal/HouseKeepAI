@@ -29,6 +29,15 @@ export async function hotelProtectsCleanThroughCheckout(hotelId: string) {
   return hotel?.protectCleanThroughCheckout !== false;
 }
 
+export async function wasCleanedOnOpenBusinessDay(input: {
+  hotelId: string;
+  lastAppCleanAt: Date | null | undefined;
+  timezone?: string | null;
+  openBusinessDate?: Date | null;
+}) {
+  return cleanedOnOpenBusinessDay(input);
+}
+
 async function cleanedOnOpenBusinessDay(input: {
   hotelId: string;
   lastAppCleanAt: Date | null | undefined;

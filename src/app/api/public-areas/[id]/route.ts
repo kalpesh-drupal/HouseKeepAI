@@ -58,7 +58,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     const housekeeperId =
       role === UserRole.HOUSEKEEPER || !area.housekeeperId ? session.user.id : area.housekeeperId;
-    await beginPublicAreaCleaning({
+    const begun = await beginPublicAreaCleaning({
       hotelId: area.hotelId,
       publicAreaId: area.id,
       name: area.name,
@@ -68,7 +68,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       where: { id: area.id },
       data: {
         status: PublicAreaStatus.CLEANING,
-        cleaningStartedAt: new Date(),
+        cleaningStartedAt: begun.startedAt,
         housekeeperId,
       },
       include: { housekeeper: { select: { id: true, name: true } } },

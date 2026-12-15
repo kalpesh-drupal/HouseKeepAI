@@ -8,6 +8,7 @@ import {
   cleanHoldUpdateData,
   flushDeferredPortalMarkCleans,
   shouldHoldCleanAgainstCheckoutDirty,
+  wasCleanedOnOpenBusinessDay,
 } from "@/lib/pms/clean-hold";
 import { enqueuePortalMarkClean, schedulePortalWriteProcessing } from "@/lib/pms/portal-write";
 
@@ -1066,6 +1067,17 @@ export async function applyHkListRows(
       }
     }
 
+    const inProgress =
+      room.status === RoomStatus.CLEANING || room.cleaningStatus === CleaningStatus.IN_PROGRESS;
+    const cleanedToday =
+      !inProgress &&
+      (await wasCleanedOnOpenBusinessDay({
+        hotelId,
+        lastAppCleanAt: room.lastAppCleanAt,
+        timezone: hotel?.timezone,
+        openBusinessDate: hotel?.businessDate ?? null,
+      }));
+
     const holdClean = await shouldHoldCleanAgainstCheckoutDirty({
       hotelId,
       previousGuestStatus: room.guestStatus,
@@ -1082,13 +1094,20 @@ export async function applyHkListRows(
     let nextStatus = status;
     let nextCleaning = cleaningStatus;
     let heldClean = false;
-    if (holdClean) {
+    const keepTodayClean = cleanedToday && status === RoomStatus.VACANT_DIRTY;
+    if (inProgress) {
+      nextStatus = undefined;
+      nextCleaning = undefined;
+      warnings.push(`Room ${roomNumber}: left in progress — PMS status was not applied`);
+    } else if (holdClean || keepTodayClean) {
       nextStatus = RoomStatus.VACANT_CLEAN;
       nextCleaning = CleaningStatus.COMPLETED;
-      heldClean = true;
+      heldClean = holdClean;
       markedClean += 1;
       warnings.push(
-        `Room ${roomNumber}: kept Clean after checkout Dirty (cleaned in HouseKeepAI before PMS checkout)`
+        holdClean
+          ? `Room ${roomNumber}: kept Clean after checkout Dirty (cleaned in HouseKeepAI before PMS checkout)`
+          : `Room ${roomNumber}: kept Clean (already cleaned in HouseKeepAI today)`
       );
     } else {
       if (status === RoomStatus.VACANT_DIRTY) markedDirty += 1;
@@ -1098,11 +1117,15 @@ export async function applyHkListRows(
     await prisma.room.update({
       where: { id: room.id },
       data: {
-        ...(heldClean
-          ? cleanHoldUpdateData()
-          : nextStatus
-            ? { status: nextStatus, cleaningStatus: nextCleaning ?? CleaningStatus.NOT_STARTED }
-            : {}),
+        ...(inProgress
+          ? {}
+          : heldClean
+            ? cleanHoldUpdateData()
+            : keepTodayClean
+              ? { status: RoomStatus.VACANT_CLEAN, cleaningStatus: CleaningStatus.COMPLETED }
+              : nextStatus
+                ? { status: nextStatus, cleaningStatus: nextCleaning ?? CleaningStatus.NOT_STARTED }
+                : {}),
         ...(parsed.guest ? { guestStatus: parsed.guest } : {}),
         ...(row.roomType ? { type: roomType } : {}),
         ...(housekeeperId !== undefined ? { housekeeperId } : {}),
@@ -1122,7 +1145,7 @@ export async function applyHkListRows(
         roomNumber: room.number,
       });
       reapplyClean += 1;
-    } else if (nextStatus === RoomStatus.VACANT_DIRTY) {
+    } else if (nextStatus === RoomStatus.VACANT_DIRTY && !inProgress && !keepTodayClean) {
       await resetRoomChecklist(room.id);
     }
     updated += 1;

@@ -175,19 +175,23 @@ export async function beginPublicAreaCleaning(input: {
   publicAreaId: string;
   name: string;
   housekeeperId: string | null;
-}) {
-  const startedAt = new Date();
+}): Promise<{ resumed: boolean; startedAt: Date }> {
   const open = await prisma.publicAreaCleaningSession.findMany({
     where: { publicAreaId: input.publicAreaId, finishedAt: null },
+    orderBy: { startedAt: "asc" },
   });
-  for (const session of open) {
-    const durationSeconds = Math.max(0, Math.round((startedAt.getTime() - session.startedAt.getTime()) / 1000));
-    await prisma.publicAreaCleaningSession.updateMany({
-      where: { id: session.id, finishedAt: null },
-      data: { finishedAt: startedAt, durationSeconds, outcome: CleaningOutcome.RESTARTED },
-    });
+  if (open.length > 0) {
+    const keep = open[0];
+    const extraIds = open.slice(1).map((session) => session.id);
+    if (extraIds.length) {
+      await prisma.publicAreaCleaningSession.deleteMany({
+        where: { id: { in: extraIds }, finishedAt: null },
+      });
+    }
+    return { resumed: true, startedAt: keep.startedAt };
   }
 
+  const startedAt = new Date();
   await prisma.publicAreaCleaningSession.create({
     data: {
       hotelId: input.hotelId,
@@ -199,6 +203,7 @@ export async function beginPublicAreaCleaning(input: {
       startedAt,
     },
   });
+  return { resumed: false, startedAt };
 }
 
 export async function finishPublicAreaCleaning(input: {

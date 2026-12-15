@@ -28,6 +28,7 @@ import {
 import { canChooseCleanOutcome, canFinishCleaning } from "@/lib/mobile-routes";
 import { isStayoverRoom } from "@/lib/stay";
 import { beginCleaningSession } from "@/lib/cleaning-log";
+import { wasCleanedOnOpenBusinessDay } from "@/lib/pms/clean-hold";
 import { rollHotelDay } from "@/lib/day-roll";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 import { getHotelCleaningStyle, taskRoleForUser } from "@/lib/cleaning-style";
@@ -107,7 +108,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     case "start_cleaning": {
       await rollHotelDay(session.user.hotelId);
-      const startedAt = new Date();
       const style = await getHotelCleaningStyle(session.user.hotelId);
       const taskRole =
         taskRoleForUser(room, session.user.id, style) ??
@@ -117,6 +117,37 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
       const role = taskRole ?? CleaningTaskRole.SOLO;
 
+      const openSession = await prisma.cleaningSession.findFirst({
+        where: { roomId: room.id, finishedAt: null, taskRole: role },
+        select: { id: true },
+      });
+      const alreadyClean =
+        (room.status === RoomStatus.VACANT_CLEAN || room.status === RoomStatus.INSPECTED) &&
+        !openSession;
+      if (alreadyClean) {
+        return NextResponse.json({ success: true, already: "clean" });
+      }
+
+      // PMS import can flip a finished room back to dirty. Mark dirty clears
+      // lastAppCleanAt, so a real second clean still starts. A retry does not.
+      if (!openSession && room.status === RoomStatus.VACANT_DIRTY) {
+        const cleanedToday = await wasCleanedOnOpenBusinessDay({
+          hotelId: room.hotelId,
+          lastAppCleanAt: room.lastAppCleanAt,
+        });
+        if (cleanedToday) {
+          await prisma.room.update({
+            where: { id: room.id },
+            data: {
+              status: RoomStatus.VACANT_CLEAN,
+              cleaningStatus: CleaningStatus.COMPLETED,
+              manualLock: true,
+            },
+          });
+          return NextResponse.json({ success: true, already: "clean" });
+        }
+      }
+
       // Team: don't steal the other person's assignment. Solo: claim if unassigned / self.
       const nextHousekeeperId =
         roomUsesTeamFlow(style, room)
@@ -125,36 +156,46 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             ? session.user.id
             : room.housekeeperId;
 
-      const alreadyStarted = room.status === RoomStatus.CLEANING;
+      const begun = await beginCleaningSession({
+        hotelId: room.hotelId,
+        roomId: room.id,
+        roomNumber: room.number,
+        housekeeperId: session.user.id,
+        taskRole: role,
+      });
       await prisma.room.update({
         where: { id },
         data: {
           status: RoomStatus.CLEANING,
           cleaningStatus: CleaningStatus.IN_PROGRESS,
           manualLock: true,
-          cleaningStartedAt: alreadyStarted ? room.cleaningStartedAt ?? startedAt : startedAt,
+          cleaningStartedAt: begun.startedAt,
           housekeeperId: nextHousekeeperId,
-          ...(role === CleaningTaskRole.BEDS ? { bedsCompletedAt: null } : {}),
-          ...(role === CleaningTaskRole.REST ? { restCompletedAt: null } : {}),
-          ...(role === CleaningTaskRole.SOLO
-            ? { bedsCompletedAt: null, restCompletedAt: null }
-            : {}),
+          ...(begun.resumed
+            ? {}
+            : role === CleaningTaskRole.BEDS
+              ? { bedsCompletedAt: null }
+              : role === CleaningTaskRole.REST
+                ? { restCompletedAt: null }
+                : { bedsCompletedAt: null, restCompletedAt: null }),
         },
       });
-      await beginCleaningSession({
-        hotelId: room.hotelId,
-        roomId: room.id,
-        roomNumber: room.number,
-        housekeeperId: session.user.id,
-        startedAt,
-        taskRole: role,
-      });
-      if (!alreadyStarted) await resetRoomChecklist(id);
+      if (!begun.resumed) await resetRoomChecklist(id);
       break;
     }
 
     case "finish_cleaning":
     case "mark_clean": {
+      const openSession = await prisma.cleaningSession.findFirst({
+        where: { roomId: room.id, finishedAt: null },
+        select: { id: true },
+      });
+      if (
+        (room.status === RoomStatus.VACANT_CLEAN || room.status === RoomStatus.INSPECTED) &&
+        !openSession
+      ) {
+        return NextResponse.json({ success: true, already: "clean" });
+      }
       const awaiting = isAwaitingInspection(room);
       const deskCanSet = canSetRoomHkStatus(session.user.role);
       const workflow = await getHotelCleaningWorkflow(session.user.hotelId);
@@ -262,6 +303,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     case "ready_to_inspect":
     case "request_inspection": {
+      const openSession = await prisma.cleaningSession.findFirst({
+        where: { roomId: room.id, finishedAt: null },
+        select: { id: true },
+      });
+      if (
+        (room.status === RoomStatus.VACANT_CLEAN || room.status === RoomStatus.INSPECTED) &&
+        !openSession
+      ) {
+        return NextResponse.json({ success: true, already: "clean" });
+      }
       const workflow = await getHotelCleaningWorkflow(session.user.hotelId);
       const style = await getHotelCleaningStyle(session.user.hotelId);
       if (
