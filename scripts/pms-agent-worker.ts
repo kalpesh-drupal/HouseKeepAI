@@ -144,6 +144,23 @@ async function runWrites() {
   }
 }
 
+/** 3:00 AM hotel-day close. Independent of Chrome so a long collect cannot skip it. */
+async function runDayRoll() {
+  const { rollAllHotels } = await import("../src/lib/day-roll");
+  const results = await rollAllHotels();
+  for (const result of results) {
+    if ("error" in result && result.error) {
+      log(`night audit ERROR hotel=${result.name || result.hotelId} ${result.error}`);
+      continue;
+    }
+    if (result.rolled) {
+      log(
+        `night audit hotel=${result.name || result.hotelId} closed=${result.closed} opened=${result.businessDate} cleared=${result.clearedAssignments}`
+      );
+    }
+  }
+}
+
 async function runCollects() {
   exitIfProcessCapNear();
   if (chromeBusy) {
@@ -225,9 +242,13 @@ async function main() {
     fn().catch((err) => log(`${label} ERROR ${err instanceof Error ? err.message : String(err)}`));
 
   // Writes first and often — Mark Clean should not wait on a long collect.
+  await safe(runDayRoll, "night audit");
   await safe(runWrites, "write");
   await safe(runCollects, "collect");
 
+  setInterval(() => {
+    void safe(runDayRoll, "night audit");
+  }, 60_000);
   setInterval(() => {
     void safe(runWrites, "write");
   }, WRITE_MS);

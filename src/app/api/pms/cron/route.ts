@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const results = await runDuePmsSyncs();
+  // Close the hotel day before PMS collect. A long portal run must not skip the 3:00 AM audit.
   let dayRoll: unknown = null;
   let dayRollError: string | null = null;
   try {
@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
   } catch (error) {
     dayRollError = error instanceof Error ? error.message : "Day roll failed";
   }
+  const results = await runDuePmsSyncs();
   return NextResponse.json({
     ok: true,
     ranAt: new Date().toISOString(),

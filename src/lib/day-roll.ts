@@ -251,10 +251,19 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
 }
 
 export async function rollAllHotels(now = new Date()) {
-  const hotels = await prisma.hotel.findMany({ select: { id: true } });
+  const hotels = await prisma.hotel.findMany({ select: { id: true, name: true } });
   const results = [];
   for (const hotel of hotels) {
-    results.push({ hotelId: hotel.id, ...(await rollHotelDay(hotel.id, now)) });
+    try {
+      results.push({ hotelId: hotel.id, name: hotel.name, ...(await rollHotelDay(hotel.id, now)) });
+    } catch (error) {
+      results.push({
+        hotelId: hotel.id,
+        name: hotel.name,
+        rolled: false as const,
+        error: error instanceof Error ? error.message : "Day roll failed",
+      });
+    }
   }
   return results;
 }
