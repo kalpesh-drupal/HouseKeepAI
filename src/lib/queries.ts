@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
-import { UserRole, RoomStatus, CleaningStatus, CleaningOutcome, MessageChannel } from "@prisma/client";
+import { UserRole, RoomStatus, CleaningStatus, CleaningOutcome, GuestStayStatus, MessageChannel } from "@prisma/client";
+import { GUEST_STAY_CONFIG, ROOM_STATUS_CONFIG } from "@/lib/utils";
 import {
   businessDate,
   businessDateFromKey,
@@ -7,9 +8,12 @@ import {
   formatBusinessDate,
   formatDuration,
   formatHotelTime,
+  formatRoomSearchPeriod,
   periodBusinessRange,
   periodInstantRange,
+  roomSearchBusinessRange,
   type ReportPeriod,
+  type RoomSearchPeriod,
 } from "@/lib/business-day";
 import { flashStatsFromSnapshot, parseFlashStatsJson } from "@/lib/pms/flash-stats";
 import { CLEANING_STAFF_ROLES } from "@/lib/utils";
@@ -379,10 +383,276 @@ async function averageCleaningMinutes(hotelId: string) {
   return Math.round(total / sessions.length / 60);
 }
 
+function assignedHousekeeperLabel(names: string[] | undefined) {
+  if (!names?.length) return null;
+  return names.join(" → ");
+}
+
+function assignmentStatusLabel(
+  assigned: { status: RoomStatus; guestStatus: GuestStayStatus } | undefined,
+  started: { status: RoomStatus | null; guestStatus: GuestStayStatus | null } | undefined,
+  fallbackStatus: RoomStatus | null,
+  fallbackGuest: GuestStayStatus | null
+) {
+  const status = assigned?.status ?? started?.status ?? null;
+  const guest = assigned?.guestStatus ?? started?.guestStatus ?? fallbackGuest;
+  const stay = guest ? GUEST_STAY_CONFIG[guest]?.label ?? guest : null;
+  const conditionSource = status ?? (
+    fallbackStatus === RoomStatus.VACANT_DIRTY ? fallbackStatus : null
+  );
+  const condition =
+    conditionSource === RoomStatus.VACANT_DIRTY
+      ? "Vacant dirty"
+      : conditionSource
+        ? ROOM_STATUS_CONFIG[conditionSource]?.label ?? conditionSource
+        : null;
+  if (stay && condition) return `${stay} · ${condition}`;
+  return stay || condition || null;
+}
+
 function reportPeriod(value?: string): ReportPeriod {
   if (value === "month" || value === "monthly") return "month";
   if (value === "year" || value === "yearly") return "year";
   return "day";
+}
+
+function roomSearchPeriod(value?: string): RoomSearchPeriod {
+  if (value === "year" || value === "yearly") return "year";
+  if (value === "week" || value === "7days" || value === "7") return "week";
+  return "month";
+}
+
+function normalizeRoomSearch(value?: string) {
+  return (value || "").trim().replace(/^room\s+/i, "");
+}
+
+function assignmentMaps(
+  assignmentEvents: {
+    businessDate: Date;
+    roomNumber: string;
+    action: string;
+    fromHousekeeperId: string | null;
+    fromHousekeeperName: string | null;
+    toHousekeeperId: string | null;
+    toHousekeeperName: string | null;
+    roomStatus: RoomStatus;
+    guestStatus: GuestStayStatus;
+  }[],
+  sessions: {
+    businessDate: Date;
+    roomNumber: string;
+    assignedStatus: RoomStatus | null;
+    assignedGuestStatus: GuestStayStatus | null;
+  }[]
+) {
+  const assignmentByDay = new Map<
+    string,
+    {
+      status: RoomStatus;
+      guestStatus: GuestStayStatus;
+      names: string[];
+      housekeeperIds: string[];
+    }
+  >();
+  for (const event of assignmentEvents) {
+    const key = `${businessDateKey(event.businessDate)}:${event.roomNumber}`;
+    const existing = assignmentByDay.get(key);
+    const nextName = event.toHousekeeperName || (event.action === "UNASSIGNED" ? "Unassigned" : null);
+    if (!existing) {
+      const names = [event.fromHousekeeperName, nextName].filter((name): name is string => Boolean(name));
+      assignmentByDay.set(key, {
+        status: event.roomStatus,
+        guestStatus: event.guestStatus,
+        names: names.filter((name, index) => names.indexOf(name) === index),
+        housekeeperIds: [event.fromHousekeeperId, event.toHousekeeperId].filter(
+          (id): id is string => Boolean(id)
+        ),
+      });
+      continue;
+    }
+    if (nextName && existing.names[existing.names.length - 1] !== nextName) {
+      existing.names.push(nextName);
+    }
+    if (event.toHousekeeperId && !existing.housekeeperIds.includes(event.toHousekeeperId)) {
+      existing.housekeeperIds.push(event.toHousekeeperId);
+    }
+    if (event.fromHousekeeperId && !existing.housekeeperIds.includes(event.fromHousekeeperId)) {
+      existing.housekeeperIds.push(event.fromHousekeeperId);
+    }
+  }
+
+  const sessionStartByDay = new Map<string, { status: RoomStatus | null; guestStatus: GuestStayStatus | null }>();
+  for (const session of sessions) {
+    const key = `${businessDateKey(session.businessDate)}:${session.roomNumber}`;
+    if (sessionStartByDay.has(key)) continue;
+    if (session.assignedStatus || session.assignedGuestStatus) {
+      sessionStartByDay.set(key, {
+        status: session.assignedStatus,
+        guestStatus: session.assignedGuestStatus,
+      });
+    }
+  }
+
+  return { assignmentByDay, sessionStartByDay };
+}
+
+export async function getRoomCleanHistory(
+  hotelId: string,
+  options: { room?: string; period?: string; date?: string } = {}
+) {
+  const roomNumber = normalizeRoomSearch(options.room);
+  const period = roomSearchPeriod(options.period);
+  const hotel = await prisma.hotel.findUnique({
+    where: { id: hotelId },
+    select: { timezone: true },
+  });
+  const openDate = businessDate(new Date(), hotel?.timezone);
+  const anchor = (options.date ? businessDateFromKey(options.date) : null) ?? openDate;
+  const { from, to } = roomSearchBusinessRange(anchor, period);
+  const label = formatRoomSearchPeriod(anchor, period);
+
+  if (!roomNumber) {
+    return {
+      roomNumber: "",
+      found: false,
+      period,
+      date: businessDateKey(anchor),
+      label,
+      cleanCount: 0,
+      rows: [] as {
+        date: string;
+        assignmentStatusLabel: string | null;
+        assignedLabel: string | null;
+        cleanedBy: string;
+        startedLabel: string;
+        finishedLabel: string;
+        outcomeLabel: string;
+        durationLabel: string;
+      }[],
+    };
+  }
+
+  const room = await prisma.room.findFirst({
+    where: { hotelId, number: roomNumber },
+    select: { number: true, status: true, guestStatus: true, housekeeper: { select: { name: true } } },
+  });
+  if (!room) {
+    return {
+      roomNumber,
+      found: false,
+      period,
+      date: businessDateKey(anchor),
+      label,
+      cleanCount: 0,
+      rows: [],
+    };
+  }
+
+  const [sessions, assignmentEvents, snapshots] = await Promise.all([
+    prisma.cleaningSession.findMany({
+      where: {
+        hotelId,
+        roomNumber: room.number,
+        businessDate: { gte: from, lt: to },
+      },
+      orderBy: [{ startedAt: "asc" }],
+    }),
+    prisma.roomAssignmentEvent.findMany({
+      where: {
+        hotelId,
+        roomNumber: room.number,
+        businessDate: { gte: from, lt: to },
+      },
+      orderBy: [{ createdAt: "asc" }],
+    }),
+    prisma.roomDaySnapshot.findMany({
+      where: {
+        hotelId,
+        roomNumber: room.number,
+        businessDate: { gte: from, lt: to },
+      },
+    }),
+  ]);
+
+  const { assignmentByDay, sessionStartByDay } = assignmentMaps(assignmentEvents, sessions);
+  const snapshotByDay = new Map(snapshots.map((row) => [businessDateKey(row.businessDate), row]));
+  const openKey = businessDateKey(openDate);
+  const zone = hotel?.timezone;
+
+  const finished = sessions.filter(
+    (session) =>
+      session.outcome &&
+      FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number])
+  );
+
+  const grouped = new Map<string, typeof finished>();
+  for (const session of finished) {
+    const date = businessDateKey(session.businessDate);
+    const solo = session.taskRole === "SOLO";
+    const key = solo ? `${date}:${session.id}` : date;
+    const list = grouped.get(key) ?? [];
+    list.push(session);
+    grouped.set(key, list);
+  }
+
+  const rows = [...grouped.values()]
+    .map((group) => {
+      const first = group[0];
+      const date = businessDateKey(first.businessDate);
+      const snapshot = snapshotByDay.get(date);
+      const liveFallback = date === openKey;
+      const names = group
+        .map((session) => {
+          const role =
+            session.taskRole === "BEDS" ? " (beds)" : session.taskRole === "REST" ? " (rest)" : "";
+          return `${session.housekeeperName || "Unassigned"}${role}`;
+        })
+        .filter((name, index, list) => list.indexOf(name) === index);
+      const startedAt = group.reduce(
+        (earliest, session) => (session.startedAt < earliest ? session.startedAt : earliest),
+        first.startedAt
+      );
+      const finishedAt = group.reduce<Date | null>((latest, session) => {
+        if (!session.finishedAt) return latest;
+        if (!latest || session.finishedAt > latest) return session.finishedAt;
+        return latest;
+      }, null);
+      const durationSeconds = group.reduce((sum, session) => sum + (session.durationSeconds ?? 0), 0);
+      const outcome = group.some((session) => session.outcome === CleaningOutcome.READY_TO_INSPECT)
+        ? CleaningOutcome.READY_TO_INSPECT
+        : CleaningOutcome.CLEAN;
+      return {
+        date,
+        startedAt,
+        assignmentStatusLabel: assignmentStatusLabel(
+          assignmentByDay.get(`${date}:${room.number}`),
+          first.assignedStatus || first.assignedGuestStatus
+            ? { status: first.assignedStatus, guestStatus: first.assignedGuestStatus }
+            : sessionStartByDay.get(`${date}:${room.number}`),
+          liveFallback && room.status === RoomStatus.VACANT_DIRTY ? room.status : null,
+          snapshot?.guestStatus ?? (liveFallback ? room.guestStatus : null)
+        ),
+        assignedLabel:
+          assignedHousekeeperLabel(assignmentByDay.get(`${date}:${room.number}`)?.names) ??
+          names.join(", "),
+        cleanedBy: names.join(", ") || "Unassigned",
+        startedLabel: formatHotelTime(startedAt, zone),
+        finishedLabel: formatHotelTime(finishedAt, zone),
+        outcomeLabel: outcome === CleaningOutcome.READY_TO_INSPECT ? "Ready to inspect" : "Marked clean",
+        durationLabel: durationSeconds ? formatDuration(durationSeconds) : "—",
+      };
+    })
+    .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+
+  return {
+    roomNumber: room.number,
+    found: true,
+    period,
+    date: businessDateKey(anchor),
+    label,
+    cleanCount: rows.length,
+    rows: rows.map(({ startedAt: _startedAt, ...row }) => row),
+  };
 }
 
 export async function getReportData(
@@ -406,6 +676,7 @@ export async function getReportData(
     employees,
     snapshots,
     sessions,
+    assignmentEvents,
     publicSnapshots,
     publicSessions,
     inspections,
@@ -438,6 +709,13 @@ export async function getReportData(
           hotelId,
           businessDate: { gte: from, lt: to },
         },
+      }),
+      prisma.roomAssignmentEvent.findMany({
+        where: {
+          hotelId,
+          businessDate: { gte: from, lt: to },
+        },
+        orderBy: [{ createdAt: "asc" }],
       }),
       prisma.publicAreaDaySnapshot.findMany({
         where: {
@@ -568,6 +846,54 @@ export async function getReportData(
     }
   }
 
+  const assignmentByDay = new Map<
+    string,
+    {
+      status: RoomStatus;
+      guestStatus: GuestStayStatus;
+      names: string[];
+      housekeeperIds: string[];
+    }
+  >();
+  for (const event of assignmentEvents) {
+    const key = `${businessDateKey(event.businessDate)}:${event.roomNumber}`;
+    const existing = assignmentByDay.get(key);
+    const nextName = event.toHousekeeperName || (event.action === "UNASSIGNED" ? "Unassigned" : null);
+    if (!existing) {
+      const names = [event.fromHousekeeperName, nextName].filter((name): name is string => Boolean(name));
+      assignmentByDay.set(key, {
+        status: event.roomStatus,
+        guestStatus: event.guestStatus,
+        names: names.filter((name, index) => names.indexOf(name) === index),
+        housekeeperIds: [event.fromHousekeeperId, event.toHousekeeperId].filter(
+          (id): id is string => Boolean(id)
+        ),
+      });
+      continue;
+    }
+    if (nextName && existing.names[existing.names.length - 1] !== nextName) {
+      existing.names.push(nextName);
+    }
+    if (event.toHousekeeperId && !existing.housekeeperIds.includes(event.toHousekeeperId)) {
+      existing.housekeeperIds.push(event.toHousekeeperId);
+    }
+    if (event.fromHousekeeperId && !existing.housekeeperIds.includes(event.fromHousekeeperId)) {
+      existing.housekeeperIds.push(event.fromHousekeeperId);
+    }
+  }
+
+  const sessionStartByDay = new Map<string, { status: RoomStatus | null; guestStatus: GuestStayStatus | null }>();
+  for (const session of sessions) {
+    const key = `${businessDateKey(session.businessDate)}:${session.roomNumber}`;
+    if (sessionStartByDay.has(key)) continue;
+    if (session.assignedStatus || session.assignedGuestStatus) {
+      sessionStartByDay.set(key, {
+        status: session.assignedStatus,
+        guestStatus: session.assignedGuestStatus,
+      });
+    }
+  }
+
   const savedOpen = snapshots.some((row) => businessDateKey(row.businessDate) === openKey);
   let roomRecords = snapshots.map((row) => {
     const date = businessDateKey(row.businessDate);
@@ -579,6 +905,16 @@ export async function getReportData(
       guestStatus: row.guestStatus,
       housekeeperId: cleaner?.housekeeperId ?? row.housekeeperId,
       housekeeperName: cleaner?.housekeeperName ?? row.housekeeperName,
+      assignedLabel:
+        assignedHousekeeperLabel(assignmentByDay.get(`${date}:${row.roomNumber}`)?.names) ??
+        cleaner?.housekeeperName ??
+        row.housekeeperName,
+      assignmentStatusLabel: assignmentStatusLabel(
+        assignmentByDay.get(`${date}:${row.roomNumber}`),
+        sessionStartByDay.get(`${date}:${row.roomNumber}`),
+        null,
+        row.guestStatus
+      ),
       doNotDisturb: row.doNotDisturb,
       notes: row.frontDeskNotes,
       saved: true,
@@ -595,6 +931,17 @@ export async function getReportData(
         guestStatus: room.guestStatus,
         housekeeperId: cleaner?.housekeeperId ?? room.housekeeperId,
         housekeeperName: cleaner?.housekeeperName ?? room.housekeeper?.name ?? null,
+        assignedLabel:
+          assignedHousekeeperLabel(assignmentByDay.get(`${openKey}:${room.number}`)?.names) ??
+          cleaner?.housekeeperName ??
+          room.housekeeper?.name ??
+          null,
+        assignmentStatusLabel: assignmentStatusLabel(
+          assignmentByDay.get(`${openKey}:${room.number}`),
+          sessionStartByDay.get(`${openKey}:${room.number}`),
+          room.status === RoomStatus.VACANT_DIRTY ? room.status : null,
+          room.guestStatus
+        ),
         doNotDisturb: room.doNotDisturb,
         notes: room.frontDeskNotes,
         saved: false,
@@ -606,6 +953,9 @@ export async function getReportData(
     roomRecords = roomRecords.filter((row) => {
       const cleaner = roomCleanerByDay.get(`${row.date}:${row.roomNumber}`);
       if (cleaner?.housekeeperIds?.includes(employeeId)) return true;
+      if (assignmentByDay.get(`${row.date}:${row.roomNumber}`)?.housekeeperIds.includes(employeeId)) {
+        return true;
+      }
       return row.housekeeperId === employeeId;
     });
   }
@@ -706,6 +1056,10 @@ export async function getReportData(
     return "";
   };
 
+  const roomGuestByDay = new Map(
+    roomRecords.map((row) => [`${row.date}:${row.roomNumber}`, row.guestStatus] as const)
+  );
+
   const cleaningTimingRows = [
     ...sessions.map((session) => ({
       kind: "room" as const,
@@ -722,6 +1076,17 @@ export async function getReportData(
       durationSeconds: session.durationSeconds,
       durationLabel:
         session.durationSeconds != null ? formatDuration(session.durationSeconds) : "—",
+      assignedLabel: assignedHousekeeperLabel(
+        assignmentByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`)?.names
+      ),
+      assignmentStatusLabel: assignmentStatusLabel(
+        assignmentByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`),
+        session.assignedStatus || session.assignedGuestStatus
+          ? { status: session.assignedStatus, guestStatus: session.assignedGuestStatus }
+          : sessionStartByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`),
+        null,
+        roomGuestByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`) ?? null
+      ),
     })),
     ...publicSessions.map((session) => ({
       kind: "public" as const,
@@ -738,6 +1103,8 @@ export async function getReportData(
       durationSeconds: session.durationSeconds,
       durationLabel:
         session.durationSeconds != null ? formatDuration(session.durationSeconds) : "—",
+      assignedLabel: null as string | null,
+      assignmentStatusLabel: null as string | null,
     })),
   ]
     .filter((row) => !employeeId || row.housekeeperId === employeeId)

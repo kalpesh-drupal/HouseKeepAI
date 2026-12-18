@@ -1,5 +1,5 @@
 import { requireAuth } from "@/lib/session";
-import { getReportData } from "@/lib/queries";
+import { getReportData, getRoomCleanHistory } from "@/lib/queries";
 import { ExportButtons } from "@/components/export-buttons";
 import { RoomStatus, UserRole } from "@prisma/client";
 import { StatCard } from "@/components/stat-card";
@@ -11,6 +11,7 @@ import { PUBLIC_AREA_STATUS_CONFIG } from "@/lib/public-areas";
 import Link from "next/link";
 
 type Period = "day" | "month" | "year";
+type RoomPeriod = "week" | "month" | "year";
 
 function statusLabel(status: string, provider: PortalPms, guestStatus?: string | null) {
   const key = status as RoomStatus;
@@ -25,7 +26,13 @@ function guestLabel(status: string) {
 export default async function ReportsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ period?: string; date?: string; employee?: string }>;
+  searchParams: Promise<{
+    period?: string;
+    date?: string;
+    employee?: string;
+    room?: string;
+    roomPeriod?: string;
+  }>;
 }) {
   const session = await requireAuth([
     UserRole.OWNER,
@@ -34,13 +41,23 @@ export default async function ReportsPage({
   ]);
   const params = await searchParams;
   const period: Period = params.period === "month" || params.period === "year" ? params.period : "day";
-  const [data, pmsProvider] = await Promise.all([
+  const roomQuery = (params.room || "").trim();
+  const roomPeriod: RoomPeriod =
+    params.roomPeriod === "year" || params.roomPeriod === "week" ? params.roomPeriod : "month";
+  const [data, pmsProvider, roomHistory] = await Promise.all([
     getReportData(session.user.hotelId, {
       period,
       date: params.date,
       employeeId: params.employee,
     }),
     activePortalProvider(session.user.hotelId),
+    roomQuery
+      ? getRoomCleanHistory(session.user.hotelId, {
+          room: roomQuery,
+          period: roomPeriod,
+          date: params.date,
+        })
+      : Promise.resolve(null),
   ]);
 
   const periods: { key: Period; label: string }[] = [
@@ -52,8 +69,29 @@ export default async function ReportsPage({
   const query = (nextPeriod: Period) => {
     const search = new URLSearchParams({ period: nextPeriod, date: data.date });
     if (data.employeeId) search.set("employee", data.employeeId);
+    if (roomQuery) {
+      search.set("room", roomQuery);
+      search.set("roomPeriod", roomPeriod);
+    }
     return `/reports?${search.toString()}`;
   };
+
+  const roomSearchQuery = (nextPeriod: RoomPeriod) => {
+    const search = new URLSearchParams({
+      period,
+      date: data.date,
+      room: roomQuery,
+      roomPeriod: nextPeriod,
+    });
+    if (data.employeeId) search.set("employee", data.employeeId);
+    return `/reports?${search.toString()}`;
+  };
+
+  const roomPeriods: { key: RoomPeriod; label: string }[] = [
+    { key: "week", label: "7 days" },
+    { key: "month", label: "Month" },
+    { key: "year", label: "Year" },
+  ];
 
   const exportRows: Record<string, string | number>[] = [
     ...data.employeeRows.map((row) => ({
@@ -68,7 +106,7 @@ export default async function ReportsPage({
       Type: row.kind === "public" ? "Public clean" : "Room clean",
       Date: row.date,
       Name: `${row.label} · ${row.housekeeperName}`,
-      Detail: `${row.outcomeLabel} · start ${row.startedLabel} · finish ${row.finishedLabel}`,
+      Detail: `${row.outcomeLabel}${row.assignmentStatusLabel ? ` · ${row.assignmentStatusLabel}` : ""}${row.assignedLabel ? ` · assigned ${row.assignedLabel}` : ""} · start ${row.startedLabel} · finish ${row.finishedLabel}`,
       Minutes: row.durationSeconds != null ? Math.round(row.durationSeconds / 60) : "",
       Average: "",
     })),
@@ -76,10 +114,18 @@ export default async function ReportsPage({
       Type: "Room",
       Date: row.date,
       Name: row.roomNumber,
-      Detail: `${statusLabel(row.status, pmsProvider, row.guestStatus)} / ${guestLabel(row.guestStatus)}${row.doNotDisturb ? " / DND" : ""}`,
+      Detail: `${statusLabel(row.status, pmsProvider, row.guestStatus)} / ${guestLabel(row.guestStatus)}${row.assignmentStatusLabel ? ` / assigned as ${row.assignmentStatusLabel}` : ""}${row.doNotDisturb ? " / DND" : ""}`,
       Minutes: "",
-      Average: row.housekeeperName || "",
+      Average: row.assignedLabel || row.housekeeperName || "",
     })),
+    ...(roomHistory?.rows.map((row) => ({
+      Type: "Room search",
+      Date: row.date,
+      Name: `Room ${roomHistory.roomNumber}`,
+      Detail: `${row.outcomeLabel}${row.assignmentStatusLabel ? ` · ${row.assignmentStatusLabel}` : ""} · cleaned by ${row.cleanedBy}${row.assignedLabel ? ` · assigned ${row.assignedLabel}` : ""}`,
+      Minutes: "",
+      Average: row.cleanedBy,
+    })) ?? []),
     ...data.publicAreaRows.map((row) => ({
       Type: "Public area",
       Date: row.date,
@@ -141,10 +187,107 @@ export default async function ReportsPage({
               ))}
             </select>
           </label>
+          {roomQuery ? <input type="hidden" name="room" value={roomQuery} /> : null}
+          {roomQuery ? <input type="hidden" name="roomPeriod" value={roomPeriod} /> : null}
           <button type="submit" className="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white">
             Apply
           </button>
         </form>
+      </div>
+
+      <div className="rounded-2xl border border-border bg-card p-6">
+        <h2 className="mb-1 font-semibold">Search by room</h2>
+        <p className="mb-4 text-sm text-muted-foreground">
+          Type a room number and search to see how many times it was cleaned, the status at assignment, and who cleaned it.
+        </p>
+        <form className="flex flex-wrap items-end gap-2" method="get">
+          <input type="hidden" name="period" value={period} />
+          <input type="hidden" name="date" value={data.date} />
+          {data.employeeId ? <input type="hidden" name="employee" value={data.employeeId} /> : null}
+          <input type="hidden" name="roomPeriod" value={roomPeriod} />
+          <label className="text-sm">
+            <span className="mb-1 block text-muted-foreground">Room number</span>
+            <input
+              type="text"
+              name="room"
+              defaultValue={roomQuery}
+              placeholder="107"
+              className="rounded-xl border border-border px-3 py-2"
+            />
+          </label>
+          <button type="submit" className="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white">
+            Search
+          </button>
+        </form>
+
+        {roomHistory ? (
+          <div className="mt-6">
+            <div className="mb-4 flex flex-wrap gap-2">
+              {roomPeriods.map((item) => (
+                <Link
+                  key={item.key}
+                  href={roomSearchQuery(item.key)}
+                  className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
+                    roomPeriod === item.key
+                      ? "bg-primary text-white"
+                      : "border border-border bg-card hover:bg-muted"
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </div>
+            {!roomHistory.found ? (
+              <p className="text-sm text-muted-foreground">
+                No room {roomHistory.roomNumber || roomQuery} at this hotel.
+              </p>
+            ) : (
+              <>
+                <p className="mb-4 text-sm">
+                  Room {roomHistory.roomNumber} was cleaned{" "}
+                  <span className="font-semibold">{roomHistory.cleanCount}</span>{" "}
+                  {roomHistory.cleanCount === 1 ? "time" : "times"} · {roomHistory.label}
+                </p>
+                {roomHistory.rows.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No finished cleans for this room in that period.
+                  </p>
+                ) : (
+                  <div className="max-h-[28rem] overflow-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="sticky top-0 bg-card text-muted-foreground">
+                        <tr>
+                          <th className="py-2 pr-4 font-medium">Date</th>
+                          <th className="py-2 pr-4 font-medium">When assigned</th>
+                          <th className="py-2 pr-4 font-medium">Assigned to</th>
+                          <th className="py-2 pr-4 font-medium">Cleaned by</th>
+                          <th className="py-2 pr-4 font-medium">Started</th>
+                          <th className="py-2 pr-4 font-medium">Finished</th>
+                          <th className="py-2 pr-4 font-medium">Result</th>
+                          <th className="py-2 font-medium">Duration</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {roomHistory.rows.map((row, index) => (
+                          <tr key={`${row.date}-${row.startedLabel}-${index}`} className="border-t border-border">
+                            <td className="py-2 pr-4 font-medium">{row.date}</td>
+                            <td className="py-2 pr-4">{row.assignmentStatusLabel || "—"}</td>
+                            <td className="py-2 pr-4">{row.assignedLabel || "—"}</td>
+                            <td className="py-2 pr-4">{row.cleanedBy}</td>
+                            <td className="py-2 pr-4">{row.startedLabel}</td>
+                            <td className="py-2 pr-4">{row.finishedLabel}</td>
+                            <td className="py-2 pr-4">{row.outcomeLabel}</td>
+                            <td className="py-2">{row.durationLabel}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : null}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -199,6 +342,8 @@ export default async function ReportsPage({
         <h2 className="mb-1 font-semibold">Cleaning times by housekeeper</h2>
         <p className="mb-4 text-sm text-muted-foreground">
           Start cleaning and finish times (marked clean or ready to inspect) in the hotel timezone.
+          When assigned shows stayover, checked out, or vacant dirty from the time the room was given out.
+          If the room was moved or dropped, Assigned to shows the first housekeeper and the new one.
           Filter by employee above to focus on one housekeeper.
         </p>
         {data.cleaningTimingRows.length === 0 ? (
@@ -212,6 +357,8 @@ export default async function ReportsPage({
                 <tr>
                   <th className="py-2 pr-4 font-medium">Housekeeper</th>
                   <th className="py-2 pr-4 font-medium">Room / area</th>
+                  <th className="py-2 pr-4 font-medium">When assigned</th>
+                  <th className="py-2 pr-4 font-medium">Assigned to</th>
                   <th className="py-2 pr-4 font-medium">Started</th>
                   <th className="py-2 pr-4 font-medium">Finished</th>
                   <th className="py-2 pr-4 font-medium">Result</th>
@@ -228,6 +375,8 @@ export default async function ReportsPage({
                     <td className="py-2 pr-4">
                       {row.kind === "public" ? row.label : `Room ${row.label}`}
                     </td>
+                    <td className="py-2 pr-4">{row.assignmentStatusLabel || "—"}</td>
+                    <td className="py-2 pr-4">{row.assignedLabel || row.housekeeperName}</td>
                     <td className="py-2 pr-4">{row.startedLabel}</td>
                     <td className="py-2 pr-4">{row.finishedLabel}</td>
                     <td className="py-2 pr-4">{row.outcomeLabel}</td>
@@ -245,8 +394,8 @@ export default async function ReportsPage({
           <h2 className="mb-1 font-semibold">Room status</h2>
           <p className="mb-4 text-sm text-muted-foreground">
             {data.dayIsOpen
-              ? "Live board for today. Cleaned by comes from each finished clean (not later reassignment)."
-              : "Saved at the 3:00 AM day close. Cleaned by is who finished the room that day."}
+              ? "Live board for today. When assigned is the stay and dirty/clean status at assignment. Assigned to keeps the first housekeeper and anyone the room was moved to."
+              : "Saved at the 3:00 AM day close. When assigned is the stay and status at assignment. Assigned to keeps the first housekeeper and anyone the room was moved to."}
           </p>
           {data.roomRows.length === 0 ? (
             <p className="text-sm text-muted-foreground">No room record for this day.</p>
@@ -258,6 +407,8 @@ export default async function ReportsPage({
                     <th className="py-2 pr-4 font-medium">Room</th>
                     <th className="py-2 pr-4 font-medium">Status</th>
                     <th className="py-2 pr-4 font-medium">Guest</th>
+                    <th className="py-2 pr-4 font-medium">When assigned</th>
+                    <th className="py-2 pr-4 font-medium">Assigned to</th>
                     <th className="py-2 pr-4 font-medium">Cleaned by</th>
                     <th className="py-2 font-medium">Notes</th>
                   </tr>
@@ -271,6 +422,8 @@ export default async function ReportsPage({
                         {row.doNotDisturb ? " · DND" : ""}
                       </td>
                       <td className="py-2 pr-4">{guestLabel(row.guestStatus)}</td>
+                      <td className="py-2 pr-4">{row.assignmentStatusLabel || "—"}</td>
+                      <td className="py-2 pr-4">{row.assignedLabel || "—"}</td>
                       <td className="py-2 pr-4">{row.housekeeperName || "—"}</td>
                       <td className="py-2 text-muted-foreground">{row.notes || "—"}</td>
                     </tr>

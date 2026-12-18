@@ -28,6 +28,7 @@ import {
 import { canChooseCleanOutcome, canFinishCleaning } from "@/lib/mobile-routes";
 import { isStayoverRoom } from "@/lib/stay";
 import { beginCleaningSession } from "@/lib/cleaning-log";
+import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 import { wasCleanedOnOpenBusinessDay } from "@/lib/pms/clean-hold";
 import { rollHotelDay } from "@/lib/day-roll";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
@@ -162,7 +163,28 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         roomNumber: room.number,
         housekeeperId: session.user.id,
         taskRole: role,
+        assignedStatus: room.status,
+        assignedGuestStatus: room.guestStatus,
       });
+      if (nextHousekeeperId !== room.housekeeperId) {
+        const [assignmentRoom] = await loadAssignmentRooms(room.hotelId, [room.id]);
+        const nextHousekeeper = nextHousekeeperId
+          ? await prisma.user.findUnique({
+              where: { id: nextHousekeeperId },
+              select: { name: true },
+            })
+          : null;
+        if (assignmentRoom) {
+          await recordRoomAssignments({
+            hotelId: room.hotelId,
+            rooms: [assignmentRoom],
+            next: {
+              housekeeperId: nextHousekeeperId,
+              housekeeperName: nextHousekeeper?.name ?? null,
+            },
+          });
+        }
+      }
       await prisma.room.update({
         where: { id },
         data: {
@@ -513,6 +535,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           return NextResponse.json({ error: "Housekeeper not found" }, { status: 400 });
         }
       }
+      const [assignmentRoom] = await loadAssignmentRooms(session.user.hotelId, [id]);
       const updated = await prisma.room.update({
         where: { id },
         data: {
@@ -524,6 +547,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         },
         include: { housekeeper: { select: { id: true, name: true } } },
       });
+      if (assignmentRoom) {
+        await recordRoomAssignments({
+          hotelId: session.user.hotelId,
+          rooms: [assignmentRoom],
+          next: {
+            housekeeperId: updated.housekeeperId,
+            housekeeperName: updated.housekeeper?.name ?? null,
+          },
+        });
+      }
       return NextResponse.json({
         success: true,
         room: {

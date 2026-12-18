@@ -12,6 +12,7 @@ import { resetRoomChecklist } from "@/lib/room-inventory";
 import { finishCleaningSession } from "@/lib/cleaning-log";
 import { enqueuePortalMarkCleanWhenReady } from "@/lib/pms/clean-hold";
 import { isTeamAssigned, teamPartsComplete } from "@/lib/cleaning-style";
+import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 
 type RoomWork = {
   id: string;
@@ -77,9 +78,32 @@ function claimHousekeeper(room: RoomWork, actorId: string, actorIsStaff: boolean
   return room.housekeeperId;
 }
 
+async function logClaimedAssignment(room: RoomWork, nextHousekeeperId: string | null) {
+  if ((room.housekeeperId ?? null) === (nextHousekeeperId ?? null)) return;
+  const [assignmentRoom] = await loadAssignmentRooms(room.hotelId, [room.id]);
+  if (!assignmentRoom) return;
+  const nextHousekeeper = nextHousekeeperId
+    ? await prisma.user.findUnique({
+        where: { id: nextHousekeeperId },
+        select: { name: true },
+      })
+    : null;
+  await recordRoomAssignments({
+    hotelId: room.hotelId,
+    rooms: [assignmentRoom],
+    next: {
+      housekeeperId: nextHousekeeperId,
+      housekeeperName: nextHousekeeper?.name ?? null,
+    },
+  });
+}
+
 async function finalizeRoomClean(room: RoomWork, actorId: string, actorIsStaff: boolean) {
   const claimingFinish = actorIsStaff && !isAwaitingInspection(room);
   await closePendingInspections(room.id, "APPROVED");
+  if (claimingFinish) {
+    await logClaimedAssignment(room, claimHousekeeper(room, actorId, actorIsStaff));
+  }
   await prisma.room.update({
     where: { id: room.id },
     data: {
@@ -118,6 +142,7 @@ async function finalizeRoomReadyToInspect(room: RoomWork, actorId: string, actor
       },
     });
   }
+  await logClaimedAssignment(room, claimHousekeeper(room, actorId, actorIsStaff));
   await prisma.room.update({
     where: { id: room.id },
     data: {

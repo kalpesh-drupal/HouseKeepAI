@@ -212,6 +212,7 @@ model Hotel {
   pmsWriteJobs       PmsWriteJob[]
   roomDaySnapshots   RoomDaySnapshot[]
   cleaningSessions   CleaningSession[]
+  roomAssignmentEvents RoomAssignmentEvent[]
   publicAreas        PublicArea[]
   publicAreaDaySnapshots PublicAreaDaySnapshot[]
   publicAreaCleaningSessions PublicAreaCleaningSession[]
@@ -310,6 +311,7 @@ model Room {
   photos             RoomPhoto[]
   daySnapshots       RoomDaySnapshot[]
   cleaningSessions   CleaningSession[]
+  assignmentEvents   RoomAssignmentEvent[]
 
   @@unique([hotelId, number])
   @@index([hotelId, status])
@@ -729,6 +731,9 @@ model CleaningSession {
   finishedAt      DateTime?
   durationSeconds Int?
   outcome         CleaningOutcome?
+  /// Room condition when this clean started, used if no earlier assignment was logged.
+  assignedStatus  RoomStatus?
+  assignedGuestStatus GuestStayStatus?
   createdAt       DateTime          @default(now())
 
   hotel       Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
@@ -739,6 +744,35 @@ model CleaningSession {
   @@index([hotelId, housekeeperId, businessDate])
   @@index([roomId, finishedAt])
   @@index([roomId, taskRole, finishedAt])
+}
+
+enum RoomAssignmentAction {
+  ASSIGNED
+  REASSIGNED
+  UNASSIGNED
+}
+
+/// Who a room was given to, and the room status at that moment.
+model RoomAssignmentEvent {
+  id                    String               @id @default(cuid())
+  hotelId               String
+  roomId                String
+  roomNumber            String
+  businessDate          DateTime
+  action                RoomAssignmentAction
+  fromHousekeeperId     String?
+  fromHousekeeperName   String?
+  toHousekeeperId       String?
+  toHousekeeperName     String?
+  roomStatus            RoomStatus
+  guestStatus           GuestStayStatus
+  createdAt             DateTime             @default(now())
+
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  room  Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([hotelId, businessDate])
+  @@index([roomId, businessDate, createdAt])
 }
 
 model PushSubscription {

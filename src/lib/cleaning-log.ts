@@ -1,4 +1,4 @@
-import { CleaningOutcome, CleaningTaskRole } from "@prisma/client";
+import { CleaningOutcome, CleaningTaskRole, GuestStayStatus, RoomStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { businessDate } from "@/lib/business-day";
 
@@ -31,6 +31,8 @@ export async function beginCleaningSession(input: {
   housekeeperId: string | null;
   startedAt?: Date;
   taskRole?: CleaningTaskRole;
+  assignedStatus?: RoomStatus | null;
+  assignedGuestStatus?: GuestStayStatus | null;
 }): Promise<{ resumed: boolean; startedAt: Date }> {
   const startedAt = input.startedAt ?? new Date();
   const taskRole = input.taskRole ?? CleaningTaskRole.SOLO;
@@ -62,6 +64,8 @@ export async function beginCleaningSession(input: {
       taskRole,
       businessDate: businessDate(startedAt, zone),
       startedAt,
+      assignedStatus: input.assignedStatus ?? undefined,
+      assignedGuestStatus: input.assignedGuestStatus ?? undefined,
     },
   });
   return { resumed: false, startedAt };

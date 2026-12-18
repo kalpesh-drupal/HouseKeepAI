@@ -4,6 +4,7 @@ export const DAY_ROLLOVER_HOUR = 3;
 export const DEFAULT_HOTEL_TIMEZONE = "America/Chicago";
 
 export type ReportPeriod = "day" | "month" | "year";
+export type RoomSearchPeriod = "week" | "month" | "year";
 
 type ZonedParts = { year: number; month: number; day: number; hour: number };
 
@@ -83,6 +84,33 @@ export function periodBusinessRange(anchor: Date, period: ReportPeriod) {
     return { from: noonUtc(year, month + 1, 1), to: noonUtc(year, month + 2, 1) };
   }
   return { from: noonUtc(year, 1, 1), to: noonUtc(year + 1, 1, 1) };
+}
+
+/** Last 7 business days ending on the selected date, or the month/year around it. */
+export function roomSearchBusinessRange(anchor: Date, period: RoomSearchPeriod) {
+  if (period === "week") {
+    const year = anchor.getUTCFullYear();
+    const month = anchor.getUTCMonth();
+    const day = anchor.getUTCDate();
+    return { from: noonUtc(year, month + 1, day - 6), to: noonUtc(year, month + 1, day + 1) };
+  }
+  return periodBusinessRange(anchor, period);
+}
+
+export function formatRoomSearchPeriod(anchor: Date, period: RoomSearchPeriod) {
+  if (period === "week") {
+    const { from, to } = roomSearchBusinessRange(anchor, period);
+    const last = new Date(to);
+    last.setUTCDate(last.getUTCDate() - 1);
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    });
+    return `Last 7 days, ${fmt.format(from)} – ${fmt.format(last)}`;
+  }
+  return formatBusinessDate(anchor, period);
 }
 
 function timeZoneOffsetMs(date: Date, timeZone: string) {

@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { buildAiInsights } from "@/lib/ai";
 import { prisma } from "@/lib/prisma";
 import { canAssignHousekeepers, CLEANING_STAFF_ROLES } from "@/lib/utils";
+import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 
 /** Apply AI staff assignment suggestions to unassigned priority rooms. */
 export async function POST() {
@@ -27,10 +28,18 @@ export async function POST() {
         where: { hotelId: session.user.hotelId, number: roomNumber, housekeeperId: null },
       });
       if (room) {
+        const [assignmentRoom] = await loadAssignmentRooms(session.user.hotelId, [room.id]);
         await prisma.room.update({
           where: { id: room.id },
           data: { housekeeperId: hk.id },
         });
+        if (assignmentRoom) {
+          await recordRoomAssignments({
+            hotelId: session.user.hotelId,
+            rooms: [assignmentRoom],
+            next: { housekeeperId: hk.id, housekeeperName: hk.name },
+          });
+        }
         assigned += 1;
       }
     }

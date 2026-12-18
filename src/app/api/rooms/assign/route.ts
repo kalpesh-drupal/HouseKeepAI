@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { canAssignHousekeepers, CLEANING_STAFF_ROLES } from "@/lib/utils";
+import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 
 async function assertCleaningStaff(hotelId: string, userId: string | null) {
   if (!userId) return null;
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
 
   try {
     if (mode === "unassign" || (mode === "solo" && !body.housekeeperId && !body.bedHousekeeperId)) {
+      const rooms = await loadAssignmentRooms(session.user.hotelId, roomIds);
       const result = await prisma.room.updateMany({
         where: { id: { in: roomIds }, hotelId: session.user.hotelId },
         data: {
@@ -46,6 +48,11 @@ export async function POST(req: NextRequest) {
           bedsCompletedAt: null,
           restCompletedAt: null,
         },
+      });
+      await recordRoomAssignments({
+        hotelId: session.user.hotelId,
+        rooms,
+        next: { housekeeperId: null, housekeeperName: null },
       });
       return NextResponse.json({ success: true, assigned: result.count, mode: "unassign" });
     }
@@ -78,6 +85,7 @@ export async function POST(req: NextRequest) {
         assertCleaningStaff(session.user.hotelId, restHousekeeperId),
       ]);
 
+      const rooms = await loadAssignmentRooms(session.user.hotelId, roomIds);
       const result = await prisma.room.updateMany({
         where: { id: { in: roomIds }, hotelId: session.user.hotelId },
         data: {
@@ -87,6 +95,18 @@ export async function POST(req: NextRequest) {
           housekeeperId: restHousekeeperId,
           bedsCompletedAt: null,
           restCompletedAt: null,
+        },
+      });
+      await recordRoomAssignments({
+        hotelId: session.user.hotelId,
+        rooms,
+        next: {
+          housekeeperId: restHousekeeperId,
+          housekeeperName: rest?.name ?? null,
+          bedHousekeeperId,
+          bedHousekeeperName: beds?.name ?? null,
+          restHousekeeperId,
+          restHousekeeperName: rest?.name ?? null,
         },
       });
 
@@ -105,6 +125,7 @@ export async function POST(req: NextRequest) {
       body.housekeeperId == null || body.housekeeperId === "" ? null : String(body.housekeeperId);
     const hk = await assertCleaningStaff(session.user.hotelId, housekeeperId);
 
+    const rooms = await loadAssignmentRooms(session.user.hotelId, roomIds);
     const result = await prisma.room.updateMany({
       where: { id: { in: roomIds }, hotelId: session.user.hotelId },
       data: {
@@ -114,6 +135,11 @@ export async function POST(req: NextRequest) {
         bedsCompletedAt: null,
         restCompletedAt: null,
       },
+    });
+    await recordRoomAssignments({
+      hotelId: session.user.hotelId,
+      rooms,
+      next: { housekeeperId, housekeeperName: hk?.name ?? null },
     });
 
     return NextResponse.json({

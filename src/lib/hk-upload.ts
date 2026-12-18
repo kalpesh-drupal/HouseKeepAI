@@ -11,6 +11,7 @@ import {
   wasCleanedOnOpenBusinessDay,
 } from "@/lib/pms/clean-hold";
 import { enqueuePortalMarkClean, schedulePortalWriteProcessing } from "@/lib/pms/portal-write";
+import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 
 export type HkListRow = {
   roomNumber: string;
@@ -1114,6 +1115,23 @@ export async function applyHkListRows(
       if (status === RoomStatus.VACANT_CLEAN || status === RoomStatus.INSPECTED) markedClean += 1;
     }
 
+    if (housekeeperId !== undefined && housekeeperId !== room.housekeeperId) {
+      const [assignmentRoom] = await loadAssignmentRooms(hotelId, [room.id]);
+      const nextHousekeeper = housekeeperId
+        ? users.find((user) => user.id === housekeeperId)
+        : null;
+      if (assignmentRoom) {
+        await recordRoomAssignments({
+          hotelId,
+          rooms: [assignmentRoom],
+          next: {
+            housekeeperId,
+            housekeeperName: nextHousekeeper?.name ?? null,
+          },
+        });
+      }
+    }
+
     await prisma.room.update({
       where: { id: room.id },
       data: {
@@ -1124,7 +1142,11 @@ export async function applyHkListRows(
             : keepTodayClean
               ? { status: RoomStatus.VACANT_CLEAN, cleaningStatus: CleaningStatus.COMPLETED }
               : nextStatus
-                ? { status: nextStatus, cleaningStatus: nextCleaning ?? CleaningStatus.NOT_STARTED }
+                ? {
+                    status: nextStatus,
+                    cleaningStatus: nextCleaning ?? CleaningStatus.NOT_STARTED,
+                    ...(nextStatus === RoomStatus.VACANT_DIRTY ? { pmsCleanDeferred: false } : {}),
+                  }
                 : {}),
         ...(parsed.guest ? { guestStatus: parsed.guest } : {}),
         ...(row.roomType ? { type: roomType } : {}),

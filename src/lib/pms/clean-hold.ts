@@ -122,11 +122,16 @@ export async function shouldHoldCleanAgainstCheckoutDirty(input: {
   const nextGuest = input.incomingGuestStatus ?? input.previousGuestStatus;
   const vacated = isGuestVacated(nextGuest);
   const wasOccupying = isGuestOccupying(input.previousGuestStatus);
+  const stillClean =
+    input.previousStatus === RoomStatus.VACANT_CLEAN ||
+    input.previousStatus === RoomStatus.INSPECTED ||
+    input.previousStatus === RoomStatus.READY_TO_INSPECT;
 
-  // Deferred Mark Clean waiting on checkout — keep Clean when PMS reports Vacant Dirty.
-  if (input.pmsCleanDeferred && vacated) return true;
+  // A deferred Clean only survives while HouseKeepAI still shows the room clean.
+  // A later PMS Dirty means the room needs cleaning again, even if checkout is pending.
+  if (input.pmsCleanDeferred && vacated && stillClean) return true;
 
-  if (!vacated || !wasOccupying) return false;
+  if (!vacated || !wasOccupying || !stillClean) return false;
 
   const cleanedToday = await cleanedOnOpenBusinessDay({
     hotelId: input.hotelId,
@@ -134,12 +139,7 @@ export async function shouldHoldCleanAgainstCheckoutDirty(input: {
     timezone: input.timezone,
     openBusinessDate: input.openBusinessDate,
   });
-  if (!cleanedToday) return false;
-  return (
-    input.previousStatus === RoomStatus.VACANT_CLEAN ||
-    input.previousStatus === RoomStatus.INSPECTED ||
-    input.previousStatus === RoomStatus.READY_TO_INSPECT
-  );
+  return cleanedToday;
 }
 
 export function cleanHoldUpdateData() {
@@ -162,15 +162,20 @@ export async function flushDeferredPortalMarkCleans(hotelId: string) {
       pmsCleanDeferred: true,
       guestStatus: { in: [GuestStayStatus.VACANT, GuestStayStatus.CHECKED_OUT] },
     },
-    select: { id: true, number: true },
+    select: { id: true, number: true, status: true },
   });
 
   let flushed = 0;
   for (const room of rooms) {
+    const stillClean =
+      room.status === RoomStatus.VACANT_CLEAN ||
+      room.status === RoomStatus.INSPECTED ||
+      room.status === RoomStatus.READY_TO_INSPECT;
     await prisma.room.update({
       where: { id: room.id },
       data: { pmsCleanDeferred: false },
     });
+    if (!stillClean) continue;
     await enqueuePortalMarkClean({
       hotelId,
       roomId: room.id,
