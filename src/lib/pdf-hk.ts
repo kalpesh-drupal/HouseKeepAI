@@ -318,6 +318,126 @@ export function housekeepingCheckOffToCsv(raw: string): string | null {
   ].join("\n");
 }
 
+const PEP_STAY =
+  "STAY OVER|CHECKED IN|CHECKED OUT|PENDING DEPARTURE|PENDING DEPART|DUE OUT|IN HOUSE|IN-HOUSE|DEPARTED|ARRIVAL|VACANT";
+const PEP_HSK = "OUT OF ORDER|INSPECTED|PICKUP|DIRTY|READY|CLEAN|OOO";
+const PEP_DATE = String.raw`\d{1,2}-[A-Za-z]{3}-\d{2,4}`;
+const PEP_ROW = new RegExp(
+  `^(\\d{2,4}[A-Za-z]?)\\s+(\\S+)\\s+(.*?)\\s*(${PEP_STAY})\\s+(${PEP_HSK})\\s+(${PEP_DATE})(?:\\s+(${PEP_DATE}))?(?:\\s+(${PEP_DATE}))?$`,
+  "i"
+);
+
+function csvCell(value: string) {
+  if (/[",\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+  return value;
+}
+
+function pepDayKey(value: string) {
+  const match = value.trim().match(/^(\d{1,2})-([A-Za-z]{3})-(\d{2}|\d{4})$/);
+  if (!match) return "";
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const month = months.indexOf(match[2].toLowerCase());
+  if (month < 0) return "";
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+  return `${year}-${month}-${Number(match[1])}`;
+}
+
+function pepIsoDate(value: string) {
+  const match = value.trim().match(/^(\d{1,2})-([A-Za-z]{3})-(\d{2}|\d{4})$/);
+  if (!match) return "";
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const month = months.indexOf(match[2].toLowerCase());
+  if (month < 0) return "";
+  const year = match[3].length === 2 ? 2000 + Number(match[3]) : Number(match[3]);
+  return `${year}-${String(month + 1).padStart(2, "0")}-${String(Number(match[1])).padStart(2, "0")}`;
+}
+
+function pepBusinessDayKey(raw: string) {
+  const match = raw.match(/Current Business Day:\s*([A-Za-z]{3})\s+(\d{1,2}),\s*(\d{4})/i);
+  if (!match) return "";
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const month = months.indexOf(match[1].toLowerCase());
+  if (month < 0) return "";
+  return `${match[3]}-${month}-${Number(match[2])}`;
+}
+
+/**
+ * Hilton PEP "Housekeeping Report of All Rooms":
+ *   Room Number, Room Type, Stay Remarks, HSK STATUS, dates.
+ * PDF text wraps long stay remarks onto the next lines.
+ */
+export function pepRoomListToCsv(raw: string): string | null {
+  if (!/HSK STATUS/i.test(raw) || !/Stay Remarks/i.test(raw)) return null;
+
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const businessDay = pepBusinessDayKey(raw);
+  const rows: string[] = [];
+  let pending = "";
+
+  const flush = (line: string) => {
+    const match = line.match(PEP_ROW);
+    if (!match) return false;
+    const room = match[1];
+    const roomType = match[2];
+    const remarks = match[3].replace(/\s+/g, " ").trim();
+    let stay = match[4].replace(/\s+/g, " ").toUpperCase();
+    const hsk = match[5].toUpperCase();
+    const firstDate = match[6] || "";
+    const secondDate = match[7] || "";
+    const thirdDate = match[8] || "";
+    const vacant = stay === "VACANT";
+    const checkIn = vacant ? "" : secondDate;
+    const checkOut = vacant ? "" : thirdDate || secondDate;
+    const occupied = !vacant;
+    if (
+      occupied &&
+      businessDay &&
+      checkOut &&
+      pepDayKey(checkOut) === businessDay &&
+      stay !== "CHECKED OUT" &&
+      stay !== "DEPARTED"
+    ) {
+      stay = "PENDING DEPART";
+    }
+    rows.push(
+      [
+        room,
+        csvCell(roomType),
+        csvCell(stay),
+        csvCell(hsk),
+        occupied ? "Occupied" : "Vacant",
+        csvCell(pepIsoDate(checkIn)),
+        csvCell(pepIsoDate(checkOut)),
+        csvCell(remarks),
+      ].join(",")
+    );
+    return true;
+  };
+
+  for (const line of lines) {
+    if (/^(room|number|room type|stay remarks|hsk status|occ status|all rooms|--)/i.test(line)) {
+      pending = "";
+      continue;
+    }
+    const glued = pending && /^[A-Za-z]{1,2}$/.test(line);
+    const next = pending ? (glued ? `${pending}${line}` : `${pending} ${line}`) : line;
+    if (/^\d{2,4}[A-Za-z]?\b/.test(next) && flush(next)) {
+      pending = "";
+      continue;
+    }
+    if (/^\d{2,4}[A-Za-z]?\b/.test(line) || pending) pending = next;
+  }
+
+  if (rows.length < 2) return null;
+  return [
+    "Room Number,Room Type,Stay Remarks,HSK STATUS,OCC STATUS,Check In Date,Check Out Date,Housekeeping Remarks",
+    ...rows,
+  ].join("\n");
+}
+
 export function pdfTextToCsv(raw: string): string {
   // Prefer stacked room-number + description layout (common on printed HK PDFs)
   const stacked = stackedRoomsToCsv(raw);

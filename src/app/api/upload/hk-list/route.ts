@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { applyHkListRows, dedupeBuildRows, HkImportMode, parsePmsHkReport, pmsReportError, resolvePmsRowStatus } from "@/lib/hk-upload";
-import { extractPdfText, housekeepingCheckOffToCsv, pdfTextToCsv, printedRoomListToCsv } from "@/lib/pdf-hk";
+import { extractPdfText, housekeepingCheckOffToCsv, pdfTextToCsv, pepRoomListToCsv, printedRoomListToCsv } from "@/lib/pdf-hk";
 import { prisma } from "@/lib/prisma";
 import { getReportPms } from "@/lib/pms/report-catalog";
 
@@ -151,6 +151,10 @@ export async function POST(req: NextRequest) {
   if (profile.id === "SYNXIS") {
     const synxisCsv = printedRoomListToCsv(reportText);
     if (synxisCsv) source = synxisCsv;
+  }
+  if (profile.id === "PEP") {
+    const pepCsv = pepRoomListToCsv(reportText);
+    if (pepCsv) source = pepCsv;
   }
   if (profile.id === "SKYTOUCH" || profile.id === "CHOICE_ADVANTAGE") {
     const checkOffCsv = housekeepingCheckOffToCsv(reportText);

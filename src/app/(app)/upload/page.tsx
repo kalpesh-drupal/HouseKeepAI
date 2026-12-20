@@ -38,7 +38,7 @@ export default async function UploadPage({
         <p className="mb-1 text-sm font-medium text-primary">Match your PMS report</p>
         <h1 className="text-3xl font-bold">Housekeeping report import</h1>
         <p className="mt-2 text-muted-foreground">
-          Choose SkyTouch, Choice Advantage, Synxis, or another PMS.{" "}
+          Choose SkyTouch, Choice Advantage, Synxis, PEP, or another PMS.{" "}
           <strong>Build property</strong> saves room numbers and types, then <strong>Update status</strong> applies
           that PMS’s housekeeping and guest-stay values.
         </p>
