@@ -551,6 +551,8 @@ model PmsSyncLog {
   records   Int           @default(0)
   status    PmsSyncStatus @default(SUCCESS)
   message   String?
+  /// What this collect read and what this write changed, one room per line.
+  detail    String?       @db.Text
   createdAt DateTime      @default(now())
 
   hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)

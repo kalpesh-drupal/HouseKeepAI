@@ -6,9 +6,9 @@ import { getReportPms, normalizeReportKey, type ReportPmsProfile } from "@/lib/p
 import { calendarDayKey, isStayoverRoom } from "@/lib/stay";
 import {
   cleanHoldUpdateData,
+  cleanedWhileDepartingToday,
   flushDeferredPortalMarkCleans,
   shouldHoldCleanAgainstCheckoutDirty,
-  wasCleanedOnOpenBusinessDay,
 } from "@/lib/pms/clean-hold";
 import { enqueuePortalMarkClean, schedulePortalWriteProcessing } from "@/lib/pms/portal-write";
 import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
@@ -47,6 +47,7 @@ export type HkApplyResult = {
   errors: string[];
   warnings: string[];
   unmappedStatusSamples: string[];
+  actions: { room: string; read: string; did: string }[];
 };
 
 function normalizeHeader(h: string) {
@@ -866,6 +867,7 @@ export async function applyHkListRows(
   const errors: string[] = [];
   const warnings: string[] = [];
   const unmappedStatusSamples: string[] = [];
+  const actions: { room: string; read: string; did: string }[] = [];
 
   if (mode === "build") {
     const buildRows = dedupeBuildRows(rows);
@@ -885,6 +887,7 @@ export async function applyHkListRows(
         errors: ["No valid room numbers found in the report"],
         warnings: [],
         unmappedStatusSamples: [],
+        actions: [],
       };
     }
 
@@ -1006,6 +1009,7 @@ export async function applyHkListRows(
       errors,
       warnings: warnings.slice(0, 25),
       unmappedStatusSamples,
+      actions: [],
     };
   }
 
@@ -1041,6 +1045,11 @@ export async function applyHkListRows(
     if (!room) {
       skipped += 1;
       warnings.push(`Room ${roomNumber} not in property — skipped (use Build Property to set the room list)`);
+      actions.push({
+        room: roomNumber,
+        read: rawStatus || "no status",
+        did: "Skipped. Room is not on the property list.",
+      });
       continue;
     }
 
@@ -1070,17 +1079,10 @@ export async function applyHkListRows(
 
     const inProgress =
       room.status === RoomStatus.CLEANING || room.cleaningStatus === CleaningStatus.IN_PROGRESS;
-    const cleanedToday =
-      !inProgress &&
-      (await wasCleanedOnOpenBusinessDay({
-        hotelId,
-        lastAppCleanAt: room.lastAppCleanAt,
-        timezone: hotel?.timezone,
-        openBusinessDate: hotel?.businessDate ?? null,
-      }));
 
     const holdClean = await shouldHoldCleanAgainstCheckoutDirty({
       hotelId,
+      roomId: room.id,
       previousGuestStatus: room.guestStatus,
       previousStatus: room.status,
       incomingStatus: status,
@@ -1095,7 +1097,18 @@ export async function applyHkListRows(
     let nextStatus = status;
     let nextCleaning = cleaningStatus;
     let heldClean = false;
-    const keepTodayClean = cleanedToday && status === RoomStatus.VACANT_DIRTY;
+    const protectHold = hotel?.protectCleanThroughCheckout !== false;
+    const departingCleanToday =
+      protectHold &&
+      (await cleanedWhileDepartingToday({
+        hotelId,
+        roomId: room.id,
+        lastAppCleanAt: room.lastAppCleanAt,
+        previousGuestStatus: room.guestStatus,
+        timezone: hotel?.timezone,
+        openBusinessDate: hotel?.businessDate ?? null,
+      }));
+    const keepTodayClean = departingCleanToday && status === RoomStatus.VACANT_DIRTY;
     if (inProgress) {
       nextStatus = undefined;
       nextCleaning = undefined;
@@ -1107,13 +1120,29 @@ export async function applyHkListRows(
       markedClean += 1;
       warnings.push(
         holdClean
-          ? `Room ${roomNumber}: kept Clean after checkout Dirty (cleaned in HouseKeepAI before PMS checkout)`
-          : `Room ${roomNumber}: kept Clean (already cleaned in HouseKeepAI today)`
+          ? `Room ${roomNumber}: kept Clean after departing checkout (cleaned today before PMS checkout)`
+          : `Room ${roomNumber}: kept Clean (occupied departing, cleaned today)`
       );
     } else {
       if (status === RoomStatus.VACANT_DIRTY) markedDirty += 1;
       if (status === RoomStatus.VACANT_CLEAN || status === RoomStatus.INSPECTED) markedClean += 1;
     }
+
+    const read = [rawStatus, row.guestStatus, row.service].filter(Boolean).join(" / ") || "no status";
+    const did = inProgress
+      ? "Left in progress. PMS status was not applied."
+      : heldClean
+        ? "Kept Clean and queued a PMS Clean write. Occupied departing room checked out."
+        : keepTodayClean
+          ? "Kept Clean. Occupied departing room was cleaned today."
+          : nextStatus === RoomStatus.VACANT_DIRTY
+            ? "Set Dirty from PMS."
+            : nextStatus === RoomStatus.VACANT_CLEAN || nextStatus === RoomStatus.INSPECTED
+              ? "Set Clean from PMS."
+              : parsed.guest
+                ? `Updated stay to ${parsed.guest}.`
+                : "No housekeeping status change.";
+    actions.push({ room: roomNumber, read, did });
 
     if (housekeeperId !== undefined && housekeeperId !== room.housekeeperId) {
       const [assignmentRoom] = await loadAssignmentRooms(hotelId, [room.id]);
@@ -1157,6 +1186,7 @@ export async function applyHkListRows(
         ...(row.guestName ? { guestName: row.guestName } : {}),
         ...stayImportUpdate(row, parsed.guest, room),
         ...(row.estimatedMinutes != null ? { estimatedMinutes: Number(row.estimatedMinutes) } : {}),
+        ...(!holdClean && !keepTodayClean && room.pmsCleanDeferred ? { pmsCleanDeferred: false } : {}),
         manualLock: true,
       },
     });
@@ -1193,5 +1223,6 @@ export async function applyHkListRows(
     errors,
     warnings: warnings.slice(0, 25),
     unmappedStatusSamples,
+    actions,
   };
 }

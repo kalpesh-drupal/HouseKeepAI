@@ -1,4 +1,4 @@
-import { CleaningStatus, GuestStayStatus, RoomStatus } from "@prisma/client";
+import { CleaningOutcome, CleaningStatus, GuestStayStatus, RoomStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { businessDate } from "@/lib/business-day";
 import { enqueuePortalMarkClean, schedulePortalWriteProcessing } from "@/lib/pms/portal-write";
@@ -11,6 +11,11 @@ export function isGuestOccupying(guestStatus: GuestStayStatus | null | undefined
     guestStatus === GuestStayStatus.DEPARTING ||
     guestStatus === GuestStayStatus.ARRIVING
   );
+}
+
+/** Clean hold applies only to an occupied room that is departing, not stayovers or other stays. */
+export function isDepartingGuest(guestStatus: GuestStayStatus | null | undefined) {
+  return guestStatus === GuestStayStatus.DEPARTING;
 }
 
 export function isGuestVacated(guestStatus: GuestStayStatus | null | undefined) {
@@ -59,6 +64,45 @@ async function cleanedOnOpenBusinessDay(input: {
 }
 
 /**
+ * Clean hold is only for a room that was occupied departing when it was cleaned today.
+ * After checkout the guest status is no longer departing, so the cleaning session is the record.
+ */
+export async function cleanedWhileDepartingToday(input: {
+  hotelId: string;
+  roomId: string;
+  lastAppCleanAt: Date | null | undefined;
+  previousGuestStatus?: GuestStayStatus | null;
+  timezone?: string | null;
+  openBusinessDate?: Date | null;
+}) {
+  const cleanedToday = await cleanedOnOpenBusinessDay(input);
+  if (!cleanedToday) return false;
+  if (isDepartingGuest(input.previousGuestStatus)) return true;
+
+  const hotel =
+    input.timezone != null && input.openBusinessDate != null
+      ? { timezone: input.timezone, businessDate: input.openBusinessDate }
+      : await prisma.hotel.findUnique({
+          where: { id: input.hotelId },
+          select: { timezone: true, businessDate: true },
+        });
+  if (!hotel) return false;
+  const open = hotel.businessDate ?? businessDate(new Date(), hotel.timezone);
+  const session = await prisma.cleaningSession.findFirst({
+    where: {
+      hotelId: input.hotelId,
+      roomId: input.roomId,
+      businessDate: open,
+      finishedAt: { not: null },
+      outcome: { in: [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT] },
+    },
+    orderBy: { finishedAt: "desc" },
+    select: { assignedGuestStatus: true },
+  });
+  return session?.assignedGuestStatus === GuestStayStatus.DEPARTING;
+}
+
+/**
  * After Mark Clean in HouseKeepAI: write PMS now if vacant, otherwise defer until checkout.
  */
 export async function enqueuePortalMarkCleanWhenReady(input: {
@@ -68,9 +112,9 @@ export async function enqueuePortalMarkCleanWhenReady(input: {
   guestStatus: GuestStayStatus | null | undefined;
 }) {
   const protect = await hotelProtectsCleanThroughCheckout(input.hotelId);
-  const occupied = protect && isGuestOccupying(input.guestStatus);
+  const departing = protect && isDepartingGuest(input.guestStatus);
 
-  if (occupied) {
+  if (departing) {
     await prisma.room.update({
       where: { id: input.roomId },
       data: {
@@ -106,6 +150,7 @@ export async function enqueuePortalMarkCleanWhenReady(input: {
  */
 export async function shouldHoldCleanAgainstCheckoutDirty(input: {
   hotelId: string;
+  roomId: string;
   previousGuestStatus: GuestStayStatus;
   previousStatus: RoomStatus;
   incomingStatus: RoomStatus | null | undefined;
@@ -121,25 +166,26 @@ export async function shouldHoldCleanAgainstCheckoutDirty(input: {
 
   const nextGuest = input.incomingGuestStatus ?? input.previousGuestStatus;
   const vacated = isGuestVacated(nextGuest);
-  const wasOccupying = isGuestOccupying(input.previousGuestStatus);
   const stillClean =
     input.previousStatus === RoomStatus.VACANT_CLEAN ||
     input.previousStatus === RoomStatus.INSPECTED ||
     input.previousStatus === RoomStatus.READY_TO_INSPECT;
 
-  // A deferred Clean only survives while HouseKeepAI still shows the room clean.
-  // A later PMS Dirty means the room needs cleaning again, even if checkout is pending.
-  if (input.pmsCleanDeferred && vacated && stillClean) return true;
-
-  if (!vacated || !wasOccupying || !stillClean) return false;
-
-  const cleanedToday = await cleanedOnOpenBusinessDay({
+  const departingClean = await cleanedWhileDepartingToday({
     hotelId: input.hotelId,
+    roomId: input.roomId,
     lastAppCleanAt: input.lastAppCleanAt,
+    previousGuestStatus: input.previousGuestStatus,
     timezone: input.timezone,
     openBusinessDate: input.openBusinessDate,
   });
-  return cleanedToday;
+
+  // A held Clean only covers a same-day checkout of an occupied departing room.
+  // Stayovers and every other stay take the PMS dirty status.
+  if (input.pmsCleanDeferred && vacated && stillClean && departingClean) return true;
+
+  if (!vacated || !stillClean || !departingClean) return false;
+  return true;
 }
 
 export function cleanHoldUpdateData() {
@@ -162,7 +208,11 @@ export async function flushDeferredPortalMarkCleans(hotelId: string) {
       pmsCleanDeferred: true,
       guestStatus: { in: [GuestStayStatus.VACANT, GuestStayStatus.CHECKED_OUT] },
     },
-    select: { id: true, number: true, status: true },
+    select: { id: true, number: true, status: true, lastAppCleanAt: true, guestStatus: true },
+  });
+  const hotel = await prisma.hotel.findUnique({
+    where: { id: hotelId },
+    select: { timezone: true, businessDate: true },
   });
 
   let flushed = 0;
@@ -171,11 +221,19 @@ export async function flushDeferredPortalMarkCleans(hotelId: string) {
       room.status === RoomStatus.VACANT_CLEAN ||
       room.status === RoomStatus.INSPECTED ||
       room.status === RoomStatus.READY_TO_INSPECT;
+    const departingClean = await cleanedWhileDepartingToday({
+      hotelId,
+      roomId: room.id,
+      lastAppCleanAt: room.lastAppCleanAt,
+      previousGuestStatus: room.guestStatus,
+      timezone: hotel?.timezone,
+      openBusinessDate: hotel?.businessDate ?? null,
+    });
     await prisma.room.update({
       where: { id: room.id },
       data: { pmsCleanDeferred: false },
     });
-    if (!stillClean) continue;
+    if (!stillClean || !departingClean) continue;
     await enqueuePortalMarkClean({
       hotelId,
       roomId: room.id,

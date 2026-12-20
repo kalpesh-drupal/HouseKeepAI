@@ -4,6 +4,7 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto-secret";
 import { collectSkyTouchHousekeepingReport } from "@/lib/pms/skytouch-portal";
 import { collectSynxisHousekeepingReport } from "@/lib/pms/synxis-portal";
 import { importPmsReportFile } from "@/lib/pms/import-report";
+import { collectDetail, savePmsActivity } from "@/lib/pms/activity-log";
 import { flashSnapshotCreateData } from "@/lib/pms/flash-stats";
 import type { ImapOtpConfig } from "@/lib/pms/email-otp";
 
@@ -43,15 +44,13 @@ export async function runPortalCollect(hotelId: string, provider: PmsProvider) {
     password = decryptSecret(connection.portalPasswordEnc);
   } catch {
     const message = "Could not decrypt the stored portal password. Re-save it on the PMS page.";
-    await prisma.pmsSyncLog.create({
-      data: {
-        hotelId,
-        provider,
-        action: "PORTAL_COLLECT",
-        records: 0,
-        status: PmsSyncStatus.FAILED,
-        message,
-      },
+    await savePmsActivity({
+      hotelId,
+      provider,
+      action: "PORTAL_COLLECT",
+      records: 0,
+      status: PmsSyncStatus.FAILED,
+      message,
     });
     throw new Error(message);
   }
@@ -61,15 +60,13 @@ export async function runPortalCollect(hotelId: string, provider: PmsProvider) {
     assertPlaywrightHost();
   } catch (err) {
     const message = err instanceof Error ? err.message : "Portal collect unavailable on this host";
-    await prisma.pmsSyncLog.create({
-      data: {
-        hotelId,
-        provider,
-        action: "PORTAL_COLLECT",
-        records: 0,
-        status: PmsSyncStatus.FAILED,
-        message,
-      },
+    await savePmsActivity({
+      hotelId,
+      provider,
+      action: "PORTAL_COLLECT",
+      records: 0,
+      status: PmsSyncStatus.FAILED,
+      message,
     });
     throw err;
   }
@@ -175,15 +172,13 @@ export async function runPortalCollect(hotelId: string, provider: PmsProvider) {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : "Portal collect failed";
-    await prisma.pmsSyncLog.create({
-      data: {
-        hotelId,
-        provider,
-        action: "PORTAL_COLLECT",
-        records: 0,
-        status: PmsSyncStatus.FAILED,
-        message,
-      },
+    await savePmsActivity({
+      hotelId,
+      provider,
+      action: "PORTAL_COLLECT",
+      records: 0,
+      status: PmsSyncStatus.FAILED,
+      message,
     });
     throw err;
   } finally {
@@ -269,15 +264,14 @@ export async function runPortalCollect(hotelId: string, provider: PmsProvider) {
           : PmsSyncStatus.SUCCESS
       : PmsSyncStatus.PARTIAL;
 
-  await prisma.pmsSyncLog.create({
-    data: {
-      hotelId,
-      provider,
-      action: "PORTAL_COLLECT",
-      records,
-      status,
-      message: `${roomPart}${flashHint}${summaryHint}${boardHint}${compareHint}${warningHint}`,
-    },
+  await savePmsActivity({
+    hotelId,
+    provider,
+    action: "PORTAL_COLLECT",
+    records,
+    status,
+    message: `${roomPart}${flashHint}${summaryHint}${boardHint}${compareHint}${warningHint}`,
+    detail: collectDetail(imported?.actions),
   });
 
   return {

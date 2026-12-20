@@ -50,6 +50,15 @@ export async function beginCleaningSession(input: {
         where: { id: { in: extraIds }, finishedAt: null },
       });
     }
+    if (!keep.assignedGuestStatus && input.assignedGuestStatus) {
+      await prisma.cleaningSession.update({
+        where: { id: keep.id },
+        data: {
+          assignedStatus: keep.assignedStatus ?? input.assignedStatus ?? undefined,
+          assignedGuestStatus: input.assignedGuestStatus,
+        },
+      });
+    }
     return { resumed: true, startedAt: keep.startedAt };
   }
 

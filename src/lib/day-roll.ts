@@ -208,6 +208,12 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
     });
   }
 
+  // A clean held for checkout expires with the business day. Do not send it to PMS tomorrow.
+  await prisma.room.updateMany({
+    where: { hotelId, pmsCleanDeferred: true },
+    data: { pmsCleanDeferred: false },
+  });
+
   // Night audit: clear every housekeeper assignment so morning starts with a fresh list.
   // Day snapshots above still keep who was assigned when the day closed.
   const cleared = await prisma.room.updateMany({

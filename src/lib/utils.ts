@@ -68,6 +68,7 @@ export const NAV_ITEMS = [
   { href: "/ai", label: "AI Assistant", icon: "Bot", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.FRONT_DESK] },
   { href: "/upload", label: "HK Report Import", icon: "Upload", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.FRONT_DESK] },
   { href: "/pms", label: "PMS Connectors", icon: "Plug", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER] },
+  { href: "/pms-log", label: "PMS Log", icon: "ScrollText", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER] },
   { href: "/m", label: "Mobile App", icon: "Smartphone", roles: "all" as const },
   { href: "/messages", label: "Messages", icon: "MessageSquare", roles: "all" as const },
   { href: "/account", label: "Account", icon: "KeyRound", roles: "all" as const },

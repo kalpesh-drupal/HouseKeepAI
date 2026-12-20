@@ -6,7 +6,8 @@ import { agentOwnsHotel } from "@/lib/pms/agent-fleet";
 import { writeSkyTouchBoardConditions } from "@/lib/pms/skytouch-portal";
 import { writeSynxisRoomsClean } from "@/lib/pms/synxis-portal";
 import type { ImapOtpConfig } from "@/lib/pms/email-otp";
-import { hotelProtectsCleanThroughCheckout, isGuestOccupying } from "@/lib/pms/clean-hold";
+import { hotelProtectsCleanThroughCheckout, isDepartingGuest } from "@/lib/pms/clean-hold";
+import { savePmsActivity, writeDetail } from "@/lib/pms/activity-log";
 
 /** Providers that can receive Mark Clean portal write-back when portalEnabled. */
 const PORTAL_WRITE_PROVIDERS = [PmsProvider.SKYTOUCH, PmsProvider.SYNXIS] as const;
@@ -344,7 +345,7 @@ async function processProviderWrites(opts: {
     const latestByRoom = new Map<string, (typeof jobs)[number]>();
     for (const job of jobs) latestByRoom.set(job.roomNumber, job);
 
-    // Do not write Clean/Ready to PMS while the guest is still occupying the room.
+    // Do not write Clean/Ready to PMS while an occupied departing guest is still in the room.
     const protect = await hotelProtectsCleanThroughCheckout(hid);
     if (protect) {
       const roomRows = await prisma.room.findMany({
@@ -352,7 +353,7 @@ async function processProviderWrites(opts: {
         select: { number: true, guestStatus: true },
       });
       for (const room of roomRows) {
-        if (!isGuestOccupying(room.guestStatus)) continue;
+        if (!isDepartingGuest(room.guestStatus)) continue;
         const job = latestByRoom.get(room.number);
         if (!job) continue;
         await prisma.pmsWriteJob.update({
@@ -368,7 +369,7 @@ async function processProviderWrites(opts: {
         });
         latestByRoom.delete(room.number);
         console.info(
-          `[portal-write] hold Mark Clean room=${room.number} until vacant (guest still occupying)`
+          `[portal-write] hold Mark Clean room=${room.number} until checkout (occupied departing)`
         );
       }
     }
@@ -425,22 +426,25 @@ async function processProviderWrites(opts: {
       updated += hotelUpdated;
       failed += hotelFailed;
 
-      await prisma.pmsSyncLog.create({
-        data: {
-          hotelId: hid,
-          provider: opts.provider,
-          action: "PORTAL_WRITE",
-          records: hotelUpdated,
-          status:
-            hotelFailed && !hotelUpdated
-              ? PmsSyncStatus.FAILED
-              : hotelFailed
-                ? PmsSyncStatus.PARTIAL
-                : PmsSyncStatus.SUCCESS,
-          message: `Wrote ${result.rooms.filter((r) => r.ok).length} room(s) via ${opts.provider} portal.${
-            result.error ? ` ${result.error}` : ""
-          }`,
-        },
+      const wrote = result.rooms.filter((room) => room.ok).map((room) => room.roomNumber);
+      const failedRooms = result.rooms.filter((room) => !room.ok).map((room) => room.roomNumber);
+      await savePmsActivity({
+        hotelId: hid,
+        provider: opts.provider,
+        action: "PORTAL_WRITE",
+        records: hotelUpdated,
+        status:
+          hotelFailed && !hotelUpdated
+            ? PmsSyncStatus.FAILED
+            : hotelFailed
+              ? PmsSyncStatus.PARTIAL
+              : PmsSyncStatus.SUCCESS,
+        message: `Wrote ${opts.condition} for ${wrote.join(", ") || "no rooms"}${
+          failedRooms.length ? `. Failed ${failedRooms.join(", ")}` : ""
+        } via ${opts.provider}.${result.error ? ` ${result.error}` : ""}`,
+        detail: writeDetail(
+          result.rooms.map((room) => ({ ...room, condition: opts.condition }))
+        ),
       });
     } catch (err) {
       const message = shortenAgentError(err);
@@ -449,16 +453,22 @@ async function processProviderWrites(opts: {
         where: { id: { in: jobIds }, status: PmsWriteJobStatus.RUNNING },
         data: { status: PmsWriteJobStatus.FAILED, lastError: message, completedAt: new Date() },
       });
-      failed += jobs.length;
-      await prisma.pmsSyncLog.create({
-        data: {
-          hotelId: hid,
-          provider: opts.provider,
-          action: "PORTAL_WRITE",
-          records: 0,
-          status: PmsSyncStatus.FAILED,
-          message,
-        },
+      failed += readyJobs.length;
+      await savePmsActivity({
+        hotelId: hid,
+        provider: opts.provider,
+        action: "PORTAL_WRITE",
+        records: 0,
+        status: PmsSyncStatus.FAILED,
+        message,
+        detail: writeDetail(
+          readyJobs.map((job) => ({
+            roomNumber: job.roomNumber,
+            ok: false,
+            error: message,
+            condition: opts.condition,
+          }))
+        ),
       });
     } finally {
       password = "";

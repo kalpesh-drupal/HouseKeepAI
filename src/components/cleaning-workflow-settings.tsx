@@ -123,9 +123,9 @@ export function CleaningWorkflowSettings({
           <span>
             <span className="font-medium">Protect clean through checkout</span>
             <span className="mt-1 block text-sm text-muted-foreground">
-              If housekeeping marks a room clean while the guest is still occupied, wait to write Clean
-              to the PMS. After front desk checks out (PMS makes it Dirty), keep Clean in HouseKeepAI
-              and write Clean/Ready back to the PMS automatically.
+              Only for an occupied departing room. If housekeeping marks that room clean before
+              checkout, wait to write Clean. When front desk checks it out and PMS turns it Dirty,
+              keep Clean and write Clean back. Stayovers and every other stay are not held.
             </span>
           </span>
         </label>
