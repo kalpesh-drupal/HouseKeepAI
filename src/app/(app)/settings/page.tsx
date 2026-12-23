@@ -75,7 +75,7 @@ export default async function SettingsPage() {
         <section className="space-y-3">
           <h2 className="text-xl font-semibold">Users & Roles</h2>
           <p className="text-sm text-muted-foreground">
-            Create staff logins and reset employee passwords. Tell them to sign in at the login page with the new password.
+            Create staff logins and reset employee passwords. Tell them to sign in at the login page with the new password. You can also import or export the staff list.
           </p>
           <UsersAdminPanel users={users} resetRequests={resetRequests.map((request) => request.user)} />
         </section>

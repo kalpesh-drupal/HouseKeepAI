@@ -23,7 +23,7 @@ export default async function StaffPage() {
       <div>
         <h1 className="text-3xl font-bold">Add Staff</h1>
         <p className="text-muted-foreground">
-          Create a login for a housekeeper or other employee, then tell them the email and temporary password.
+          Create a login for a housekeeper or other employee, then tell them the email and temporary password. You can also import or export the staff list.
         </p>
       </div>
       <UsersAdminPanel users={users} resetRequests={resetRequests.map((request) => request.user)} />
