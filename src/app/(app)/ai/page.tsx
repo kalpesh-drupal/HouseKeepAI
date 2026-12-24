@@ -11,7 +11,8 @@ export default async function AiPage() {
     UserRole.OWNER,
     UserRole.GENERAL_MANAGER,
     UserRole.EXECUTIVE_HOUSEKEEPER,
-    UserRole.FRONT_DESK,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
   ]);
   const insights = await buildAiInsights(session.user.hotelId);
 

@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { UserRole } from "@prisma/client";
 
-const MANAGER_ROLES = ["OWNER", "GENERAL_MANAGER"];
+const MANAGER_ROLES = ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"];
 
 export async function GET() {
   const session = await getServerSession(authOptions);

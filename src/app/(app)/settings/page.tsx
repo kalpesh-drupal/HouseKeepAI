@@ -12,6 +12,8 @@ export default async function SettingsPage() {
     UserRole.OWNER,
     UserRole.GENERAL_MANAGER,
     UserRole.EXECUTIVE_HOUSEKEEPER,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
   ]);
   const [users, rooms, connections, resetRequests, hotel] = await Promise.all([
     prisma.user.findMany({
@@ -35,8 +37,15 @@ export default async function SettingsPage() {
       },
     }),
   ]);
-  const canManageUsers =
-    session.user.role === UserRole.OWNER || session.user.role === UserRole.GENERAL_MANAGER;
+  const canManageUsers = (
+    [
+      UserRole.OWNER,
+      UserRole.GENERAL_MANAGER,
+      UserRole.EXECUTIVE_HOUSEKEEPER,
+      UserRole.HEAD_HOUSEKEEPER,
+      UserRole.HOUSEKEEPING_MANAGER,
+    ] as UserRole[]
+  ).includes(session.user.role);
 
   return (
     <div className="space-y-8">
@@ -75,7 +84,7 @@ export default async function SettingsPage() {
         <section className="space-y-3">
           <h2 className="text-xl font-semibold">Users & Roles</h2>
           <p className="text-sm text-muted-foreground">
-            Create staff logins and reset employee passwords. Tell them to sign in at the login page with the new password. You can also import or export the staff list.
+            Create staff logins and reset employee passwords. Tell them to sign in at the login page with the new password. You can also import a staff list with first name, last name, and email.
           </p>
           <UsersAdminPanel users={users} resetRequests={resetRequests.map((request) => request.user)} />
         </section>

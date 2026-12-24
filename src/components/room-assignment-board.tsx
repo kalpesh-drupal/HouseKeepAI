@@ -24,6 +24,8 @@ type AssignableRoom = {
   bedHousekeeperName?: string | null;
   restHousekeeperId?: string | null;
   restHousekeeperName?: string | null;
+  bathHousekeeperId?: string | null;
+  bathHousekeeperName?: string | null;
   isVip: boolean;
   isRush: boolean;
   arrivalDate?: Date | string | null;
@@ -47,7 +49,7 @@ function isCleaned(status: RoomStatus) {
 }
 
 function roomAssigned(room: AssignableRoom) {
-  return Boolean(room.housekeeperId || room.bedHousekeeperId || room.restHousekeeperId);
+  return Boolean(room.housekeeperId || room.bedHousekeeperId || room.restHousekeeperId || room.bathHousekeeperId);
 }
 
 export function RoomAssignmentBoard({
@@ -70,6 +72,7 @@ export function RoomAssignmentBoard({
   const [pendingHk, setPendingHk] = useState<string | null>(null);
   const [bedsHk, setBedsHk] = useState<string>("");
   const [restHk, setRestHk] = useState<string>("");
+  const [bathHk, setBathHk] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -107,6 +110,10 @@ export function RoomAssignmentBoard({
       }
       if (room.restHousekeeperId && map.has(room.restHousekeeperId)) {
         map.set(room.restHousekeeperId, (map.get(room.restHousekeeperId) ?? 0) + 1);
+        counted = true;
+      }
+      if (room.bathHousekeeperId && map.has(room.bathHousekeeperId)) {
+        map.set(room.bathHousekeeperId, (map.get(room.bathHousekeeperId) ?? 0) + 1);
         counted = true;
       }
       if (!counted && room.housekeeperId && map.has(room.housekeeperId)) {
@@ -192,6 +199,8 @@ export function RoomAssignmentBoard({
                 bedHousekeeperName: null,
                 restHousekeeperId: null,
                 restHousekeeperName: null,
+                bathHousekeeperId: null,
+                bathHousekeeperName: null,
               }
             : r
         )
@@ -222,8 +231,8 @@ export function RoomAssignmentBoard({
       setMessage("Pick both a beds housekeeper and a rest-of-room housekeeper.");
       return;
     }
-    if (bedsHk === restHk) {
-      setMessage("Beds and rest of room should be two different people.");
+    if (bedsHk === restHk || (bathHk && (bathHk === bedsHk || bathHk === restHk))) {
+      setMessage("Each team part should be a different person.");
       return;
     }
     setBusy(true);
@@ -237,6 +246,7 @@ export function RoomAssignmentBoard({
           mode: "team",
           bedHousekeeperId: bedsHk,
           restHousekeeperId: restHk,
+          bathHousekeeperId: bathHk || null,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -246,6 +256,7 @@ export function RoomAssignmentBoard({
       }
       const bedsName = housekeepers.find((h) => h.id === bedsHk)?.name ?? null;
       const restName = housekeepers.find((h) => h.id === restHk)?.name ?? null;
+      const bathName = bathHk ? housekeepers.find((h) => h.id === bathHk)?.name ?? null : null;
       const chosen = new Set(roomIds);
       setRooms((prev) =>
         prev.map((r) =>
@@ -256,6 +267,8 @@ export function RoomAssignmentBoard({
                 bedHousekeeperName: bedsName,
                 restHousekeeperId: restHk,
                 restHousekeeperName: restName,
+                bathHousekeeperId: bathHk || null,
+                bathHousekeeperName: bathName,
                 housekeeperId: restHk,
                 housekeeperName: restName,
               }
@@ -264,7 +277,9 @@ export function RoomAssignmentBoard({
       );
       setSelected(new Set());
       setMessage(
-        `Assigned ${data.assigned} room(s): beds → ${bedsName}, rest → ${restName}.`
+        bathName
+          ? `Assigned ${data.assigned} room(s): beds → ${bedsName}, bath → ${bathName}, rest → ${restName}.`
+          : `Assigned ${data.assigned} room(s): beds → ${bedsName}, rest → ${restName}.`
       );
       router.refresh();
     } catch {
@@ -297,7 +312,7 @@ export function RoomAssignmentBoard({
           <h2 className="font-semibold">Assign rooms</h2>
           <p className="text-sm text-muted-foreground">
             {teamMode
-              ? "Check rooms, pick beds + rest housekeepers, then assign the pair."
+              ? "Check rooms, pick beds and rest housekeepers, and add a bathroom person for a team of three."
               : "Check the rooms, then check one housekeeper. Those rooms are assigned together."}
           </p>
         </div>
@@ -424,7 +439,7 @@ export function RoomAssignmentBoard({
             <h3 className="font-semibold">Housekeepers</h3>
             <p className="text-xs text-muted-foreground">
               {teamMode
-                ? "Choose beds and rest people, then assign the pair to checked rooms."
+                ? "Choose beds and rest people. Add a bathroom person for a team of three."
                 : "Check one name to assign every checked room."}
             </p>
           </div>
@@ -440,6 +455,22 @@ export function RoomAssignmentBoard({
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                 >
                   <option value="">Select…</option>
+                  {housekeepers.map((hk) => (
+                    <option key={hk.id} value={hk.id}>
+                      {hk.label ?? hk.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-xs font-medium text-muted-foreground">Bathroom (optional third)</span>
+                <select
+                  value={bathHk}
+                  disabled={busy}
+                  onChange={(e) => setBathHk(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                >
+                  <option value="">None — two-person team</option>
                   {housekeepers.map((hk) => (
                     <option key={hk.id} value={hk.id}>
                       {hk.label ?? hk.name}
@@ -469,7 +500,7 @@ export function RoomAssignmentBoard({
                 onClick={applyTeam}
                 className="w-full rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
-                Assign pair to checked rooms
+                {bathHk ? "Assign team of three to checked rooms" : "Assign pair to checked rooms"}
               </button>
               <div className="max-h-[16rem] space-y-2 overflow-y-auto pr-1 pt-2">
                 {housekeepers.map((hk) => (

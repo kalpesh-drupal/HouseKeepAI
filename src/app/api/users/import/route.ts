@@ -7,9 +7,10 @@ import {
   parseStaffSpreadsheet,
   STAFF_DEFAULT_PASSWORD,
   STAFF_IMPORT_MAX_ROWS,
+  STAFF_IMPORT_ROLE,
 } from "@/lib/staff-spreadsheet";
 
-const MANAGER_ROLES = ["OWNER", "GENERAL_MANAGER"];
+const MANAGER_ROLES = ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"];
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -52,26 +53,15 @@ export async function POST(req: NextRequest) {
   const updated: Array<{ id: string; name: string; email: string; role: string; active: boolean }> = [];
   const errors: Array<{ row: number; message: string }> = [];
   const seen = new Set<string>();
+  const defaultPasswordHash = await bcrypt.hash(STAFF_DEFAULT_PASSWORD, 10);
 
   for (const row of rows) {
-    if (!row.name || !row.email || !row.roleRaw) {
-      errors.push({ row: row.row, message: "Name, email, and role are required." });
+    if (!row.firstName || !row.email) {
+      errors.push({ row: row.row, message: "First name and email are required." });
       continue;
     }
     if (!row.email.includes("@")) {
       errors.push({ row: row.row, message: "Email is not valid." });
-      continue;
-    }
-    if (!row.role) {
-      errors.push({ row: row.row, message: `Unknown role "${row.roleRaw}".` });
-      continue;
-    }
-    if (row.statusRaw && row.active == null) {
-      errors.push({ row: row.row, message: `Unknown status "${row.statusRaw}". Use Active or Inactive.` });
-      continue;
-    }
-    if (row.password && row.password.length < 8) {
-      errors.push({ row: row.row, message: "Password must be at least 8 characters." });
       continue;
     }
     if (seen.has(row.email)) {
@@ -91,10 +81,11 @@ export async function POST(req: NextRequest) {
         data: {
           name: row.name,
           email: row.email,
-          role: row.role,
+          role: STAFF_IMPORT_ROLE,
           hotelId,
-          passwordHash: await bcrypt.hash(row.password || STAFF_DEFAULT_PASSWORD, 10),
-          active: row.active ?? true,
+          passwordHash: defaultPasswordHash,
+          active: true,
+          mustChangePassword: true,
         },
         select: { id: true, name: true, email: true, role: true, active: true },
       });
@@ -102,32 +93,11 @@ export async function POST(req: NextRequest) {
       continue;
     }
 
-    const isSelf = existing.id === session.user.id;
-    if (isSelf && row.active === false) {
-      errors.push({ row: row.row, message: "You cannot deactivate your own login." });
-      continue;
-    }
-    if (isSelf && row.role !== existing.role) {
-      errors.push({ row: row.row, message: "You cannot change your own role." });
-      continue;
-    }
-
     const user = await prisma.user.update({
       where: { id: existing.id },
-      data: {
-        name: row.name,
-        role: row.role,
-        active: row.active ?? existing.active,
-        ...(row.password ? { passwordHash: await bcrypt.hash(row.password, 10) } : {}),
-      },
+      data: { name: row.name },
       select: { id: true, name: true, email: true, role: true, active: true },
     });
-    if (row.password) {
-      await prisma.passwordResetRequest.updateMany({
-        where: { userId: existing.id, resolvedAt: null },
-        data: { resolvedAt: new Date() },
-      });
-    }
     updated.push(user);
   }
 

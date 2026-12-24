@@ -89,7 +89,7 @@ export function Sidebar() {
 
   const user = session.user;
 
-  const visibleNav = NAV_ITEMS.filter((item) => canAccessNav(role, item.roles));
+  const visibleNav = NAV_ITEMS.filter((item) => canAccessNav(role, item.roles, item.href));
 
   return (
     <aside className="flex h-screen w-64 flex-col border-r border-border bg-card">

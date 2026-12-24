@@ -6,7 +6,7 @@ import { CleaningStatus, CleaningTaskRole, CleaningWorkflow, RoomStatus } from "
 import { offlineAwareFetch } from "@/lib/offline/queue";
 import { useI18n } from "@/lib/i18n/context";
 import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
-import { finishLabelForTask, myPartCompleted } from "@/lib/cleaning-style";
+import { finishLabelForTask, isTeamPartRole, myPartCompleted, startLabelForTask, waitingOnTeamLabel } from "@/lib/cleaning-style";
 
 export function MobileRoomActions({
   roomId,
@@ -16,6 +16,10 @@ export function MobileRoomActions({
   taskRole = null,
   bedsCompletedAt = null,
   restCompletedAt = null,
+  bathCompletedAt = null,
+  bedHousekeeperId = null,
+  restHousekeeperId = null,
+  bathHousekeeperId = null,
 }: {
   roomId: string;
   status: RoomStatus;
@@ -24,18 +28,22 @@ export function MobileRoomActions({
   taskRole?: CleaningTaskRole | null;
   bedsCompletedAt?: Date | string | null;
   restCompletedAt?: Date | string | null;
+  bathCompletedAt?: Date | string | null;
+  bedHousekeeperId?: string | null;
+  restHousekeeperId?: string | null;
+  bathHousekeeperId?: string | null;
 }) {
   const router = useRouter();
   const { t } = useI18n();
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const teamPart =
-    taskRole === CleaningTaskRole.BEDS || taskRole === CleaningTaskRole.REST;
+  const teamPart = isTeamPartRole(taskRole);
   const partDone = myPartCompleted(
     {
       bedsCompletedAt: bedsCompletedAt ? new Date(bedsCompletedAt) : null,
       restCompletedAt: restCompletedAt ? new Date(restCompletedAt) : null,
+      bathCompletedAt: bathCompletedAt ? new Date(bathCompletedAt) : null,
     },
     taskRole
   );
@@ -57,12 +65,7 @@ export function MobileRoomActions({
   const finishClass = inspectWorkflow
     ? "rounded-xl bg-amber-500 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
     : "rounded-xl bg-green-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50";
-  const startLabel =
-    taskRole === CleaningTaskRole.BEDS
-      ? "Start beds"
-      : taskRole === CleaningTaskRole.REST
-        ? "Start rest of room"
-        : t("startCleaning");
+  const startLabel = teamPart ? startLabelForTask(taskRole) : t("startCleaning");
 
   async function act(action: string) {
     setLoading(action);
@@ -94,12 +97,17 @@ export function MobileRoomActions({
   if (partDone) {
     return (
       <p className="text-sm text-muted-foreground">
-        Your part is done
-        {taskRole === CleaningTaskRole.BEDS
-          ? " (beds). Waiting for rest of room."
-          : taskRole === CleaningTaskRole.REST
-            ? " (rest of room). Waiting for beds."
-            : "."}
+        Your part is done. {waitingOnTeamLabel(
+          {
+            bedHousekeeperId,
+            restHousekeeperId,
+            bathHousekeeperId,
+            bedsCompletedAt,
+            restCompletedAt,
+            bathCompletedAt,
+          },
+          taskRole
+        )}
       </p>
     );
   }
@@ -121,7 +129,7 @@ export function MobileRoomActions({
           </button>
           <p className="col-span-2 text-xs text-muted-foreground">
             {teamPart
-              ? "Start your part first, then mark it done. The room finishes when both beds and rest are done."
+              ? "Start your part first, then mark it done. The room finishes when every assigned part is done."
               : inspectWorkflow
                 ? "Click Start cleaning first. Then send ready to inspect — the head housekeeper updates the PMS."
                 : "Click Start cleaning first. Mark clean appears after you start and updates the PMS."}
@@ -140,7 +148,7 @@ export function MobileRoomActions({
           </button>
           <p className="col-span-2 text-xs text-muted-foreground">
             {teamPart
-              ? "Your part is credited on reports. The room goes clean only after both parts are finished."
+              ? "Your time is stored for your part. The room goes clean only after every assigned part is finished."
               : inspectWorkflow
                 ? "Ready to inspect goes to the executive housekeeper. They mark clean to write the PMS."
                 : "Mark clean updates HouseKeepAI and writes Clean/Ready to the PMS."}

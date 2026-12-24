@@ -38,6 +38,9 @@ export default async function ReportsPage({
     UserRole.OWNER,
     UserRole.GENERAL_MANAGER,
     UserRole.EXECUTIVE_HOUSEKEEPER,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
+    UserRole.FRONT_DESK,
   ]);
   const params = await searchParams;
   const period: Period = params.period === "month" || params.period === "year" ? params.period : "day";
@@ -122,9 +125,9 @@ export default async function ReportsPage({
       Type: "Room search",
       Date: row.date,
       Name: `Room ${roomHistory.roomNumber}`,
-      Detail: `${row.outcomeLabel}${row.assignmentStatusLabel ? ` · ${row.assignmentStatusLabel}` : ""} · cleaned by ${row.cleanedBy}${row.assignedLabel ? ` · assigned ${row.assignedLabel}` : ""}`,
+      Detail: `${row.outcomeLabel}${row.assignmentStatusLabel ? ` · ${row.assignmentStatusLabel}` : ""} · cleaned by ${row.cleanedBy}${row.assignedLabel ? ` · assigned ${row.assignedLabel}` : ""} · beds ${row.bedsDurationLabel} · rest ${row.restDurationLabel} · bath ${row.bathDurationLabel} · total ${row.totalDurationLabel}`,
       Minutes: "",
-      Average: row.cleanedBy,
+      Average: row.totalDurationLabel,
     })) ?? []),
     ...data.publicAreaRows.map((row) => ({
       Type: "Public area",
@@ -264,7 +267,10 @@ export default async function ReportsPage({
                           <th className="py-2 pr-4 font-medium">Started</th>
                           <th className="py-2 pr-4 font-medium">Finished</th>
                           <th className="py-2 pr-4 font-medium">Result</th>
-                          <th className="py-2 font-medium">Duration</th>
+                          <th className="py-2 pr-4 font-medium">Beds</th>
+                          <th className="py-2 pr-4 font-medium">Rest</th>
+                          <th className="py-2 pr-4 font-medium">Bath</th>
+                          <th className="py-2 font-medium">Room total</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -277,7 +283,10 @@ export default async function ReportsPage({
                             <td className="py-2 pr-4">{row.startedLabel}</td>
                             <td className="py-2 pr-4">{row.finishedLabel}</td>
                             <td className="py-2 pr-4">{row.outcomeLabel}</td>
-                            <td className="py-2">{row.durationLabel}</td>
+                            <td className="py-2 pr-4">{row.bedsDurationLabel}</td>
+                            <td className="py-2 pr-4">{row.restDurationLabel}</td>
+                            <td className="py-2 pr-4">{row.bathDurationLabel}</td>
+                            <td className="py-2">{row.totalDurationLabel}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -342,6 +351,7 @@ export default async function ReportsPage({
         <h2 className="mb-1 font-semibold">Cleaning times by housekeeper</h2>
         <p className="mb-4 text-sm text-muted-foreground">
           Start cleaning and finish times (marked clean or ready to inspect) in the hotel timezone.
+          Team cleans store beds, rest, and bathroom times separately, plus a room total that adds those times.
           When assigned shows stayover, checked out, or vacant dirty from the time the room was given out.
           If the room was moved or dropped, Assigned to shows the first housekeeper and the new one.
           Filter by employee above to focus on one housekeeper.

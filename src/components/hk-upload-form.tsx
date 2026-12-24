@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/context";
 import { Building2, CheckCircle2, FileSpreadsheet, RefreshCw, Upload, Users } from "lucide-react";
 import Link from "next/link";
@@ -33,15 +34,19 @@ export function HkUploadForm({
   roomCount,
   initialMode,
   currentPms,
+  compact = false,
 }: {
   housekeepers: Housekeeper[];
   roomCount: number;
   initialMode?: ImportMode;
   currentPms?: string | null;
+  /** Dashboard layout: daily status update only, fewer extra panels. */
+  compact?: boolean;
 }) {
   const { t } = useI18n();
+  const router = useRouter();
   const [mode, setMode] = useState<ImportMode>(
-    initialMode || (roomCount === 0 ? "build" : "update")
+    compact ? "update" : initialMode || (roomCount === 0 ? "build" : "update")
   );
   const [reportPms, setReportPms] = useState(currentPms || "");
   const [file, setFile] = useState<File | null>(null);
@@ -118,6 +123,7 @@ export function HkUploadForm({
             : [],
         });
         setPreview(Array.isArray(data.preview) ? (data.preview as Record<string, unknown>[]) : null);
+        router.refresh();
       } else {
         setError(typeof data.error === "string" ? data.error : "Upload failed");
       }
@@ -153,6 +159,8 @@ export function HkUploadForm({
         </p>
       </div>
 
+      {!compact && (
+        <>
       <div className="grid gap-3 sm:grid-cols-2">
         <button
           type="button"
@@ -286,11 +294,17 @@ export function HkUploadForm({
           </div>
         </div>
       </div>
+        </>
+      )}
 
-      <div className="rounded-2xl border border-dashed border-border bg-card p-8 text-center">
-        <Upload className="mx-auto mb-3 h-8 w-8 text-primary" />
-        <h2 className="font-semibold">{t("uploadReport")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t("uploadHint")}</p>
+      <div className={`rounded-2xl border border-dashed border-border bg-card text-center ${compact ? "p-5" : "p-8"}`}>
+        <Upload className={`mx-auto mb-3 text-primary ${compact ? "h-6 w-6" : "h-8 w-8"}`} />
+        <h2 className="font-semibold">{compact ? "Choose housekeeping report" : t("uploadReport")}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {compact
+            ? "CSV, PDF, or Excel from your PMS. This updates Dirty / Clean and guest stay for existing rooms."
+            : t("uploadHint")}
+        </p>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs font-medium">
           <span className="rounded-full border border-border bg-muted px-3 py-1">CSV</span>
           <span className="rounded-full border border-border bg-muted px-3 py-1">PDF</span>
@@ -314,7 +328,7 @@ export function HkUploadForm({
         <textarea
           value={paste}
           onChange={(e) => setPaste(e.target.value)}
-          rows={7}
+          rows={compact ? 4 : 7}
           placeholder={selectedPms?.sample || "Choose a PMS, then paste that system’s housekeeping report"}
           className="w-full rounded-xl border border-border px-4 py-3 font-mono text-xs"
         />
@@ -411,7 +425,7 @@ export function HkUploadForm({
         </div>
       )}
 
-      {preview && preview.length > 0 && (
+      {!compact && preview && preview.length > 0 && (
         <div className="overflow-auto rounded-xl border border-border">
           <p className="bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
             Parsed preview (first {preview.length} rows)

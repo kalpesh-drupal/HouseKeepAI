@@ -32,6 +32,7 @@ export const authOptions: NextAuthOptions = {
           role: user.role,
           hotelId: user.hotelId,
           hotelName: user.hotel.name,
+          mustChangePassword: user.mustChangePassword,
         };
       },
     }),
@@ -43,6 +44,14 @@ export const authOptions: NextAuthOptions = {
         token.role = user.role;
         token.hotelId = user.hotelId;
         token.hotelName = user.hotelName;
+        token.mustChangePassword = Boolean(user.mustChangePassword);
+      }
+      if (token.id) {
+        const current = await prisma.user.findUnique({
+          where: { id: token.id as string },
+          select: { mustChangePassword: true },
+        });
+        token.mustChangePassword = Boolean(current?.mustChangePassword);
       }
       return token;
     },
@@ -52,6 +61,7 @@ export const authOptions: NextAuthOptions = {
         session.user.role = token.role as UserRole;
         session.user.hotelId = token.hotelId as string;
         session.user.hotelName = token.hotelName as string;
+        session.user.mustChangePassword = Boolean(token.mustChangePassword);
       }
       return session;
     },

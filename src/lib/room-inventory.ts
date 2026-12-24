@@ -8,6 +8,8 @@ export const ROOM_INVENTORY_ROLES: UserRole[] = [
   UserRole.OWNER,
   UserRole.GENERAL_MANAGER,
   UserRole.EXECUTIVE_HOUSEKEEPER,
+  UserRole.HEAD_HOUSEKEEPER,
+  UserRole.HOUSEKEEPING_MANAGER,
 ];
 
 export function canEditRoomInventory(role: UserRole) {

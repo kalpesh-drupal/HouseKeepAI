@@ -29,6 +29,8 @@ export default async function PmsLogPage({
     UserRole.OWNER,
     UserRole.GENERAL_MANAGER,
     UserRole.EXECUTIVE_HOUSEKEEPER,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
   ]);
 
   const hotel = await prisma.hotel.findUnique({

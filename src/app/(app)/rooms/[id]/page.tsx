@@ -2,7 +2,7 @@ import { requireAuth } from "@/lib/session";
 import { getRoomById, getRoomDeskNotes } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
-import { canAssignHousekeepers, CLEANING_STAFF_ROLES, cleaningStaffLabel, guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
+import { canAccessNav, canAssignHousekeepers, CLEANING_STAFF_ROLES, cleaningStaffLabel, guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
 import { RoomActions } from "@/components/room-actions";
 import { RoomQrCard } from "@/components/room-qr";
 import { RoomPhotoPanel } from "@/components/room-photo-panel";
@@ -43,9 +43,12 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <Link href="/map" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+      <Link
+        href={canAccessNav(session.user.role, "all", "/map") ? "/map" : "/housekeeping"}
+        className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+      >
         <ArrowLeft className="h-4 w-4" />
-        Back to map
+        {canAccessNav(session.user.role, "all", "/map") ? "Back to map" : "Back to housekeeping"}
       </Link>
 
       <div className="flex items-start justify-between">
@@ -90,7 +93,7 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
             <div className="flex items-center justify-between gap-3">
               <dt className="text-muted-foreground">Housekeeper</dt>
               <dd className="text-right">
-                {canAssign && !(room.bedHousekeeperId || room.restHousekeeperId) ? (
+                {canAssign && !(room.bedHousekeeperId || room.restHousekeeperId || room.bathHousekeeperId) ? (
                   <AssignHousekeeperSelect
                     roomId={room.id}
                     housekeeperId={room.housekeeperId}
@@ -198,6 +201,10 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
         taskRole={myRole}
         bedsCompletedAt={room.bedsCompletedAt}
         restCompletedAt={room.restCompletedAt}
+        bathCompletedAt={room.bathCompletedAt}
+        bedHousekeeperId={room.bedHousekeeperId}
+        restHousekeeperId={room.restHousekeeperId}
+        bathHousekeeperId={room.bathHousekeeperId}
         isVip={room.isVip}
         isRush={room.isRush}
       />

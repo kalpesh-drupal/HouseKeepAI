@@ -87,6 +87,8 @@ export default async function HousekeepingPage() {
             bedHousekeeperName: room.bedHousekeeper?.name ?? null,
             restHousekeeperId: room.restHousekeeperId,
             restHousekeeperName: room.restHousekeeper?.name ?? null,
+            bathHousekeeperId: room.bathHousekeeperId,
+            bathHousekeeperName: room.bathHousekeeper?.name ?? null,
             isVip: room.isVip,
             isRush: room.isRush,
             arrivalDate: room.arrivalDate,
@@ -189,6 +191,9 @@ export default async function HousekeepingPage() {
                       {myRole === "REST" && (
                         <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-medium text-violet-800">Rest of room</span>
                       )}
+                      {myRole === "BATH" && (
+                        <span className="rounded-full bg-teal-100 px-2 py-1 text-xs font-medium text-teal-800">Bathroom</span>
+                      )}
                       {room.isVip && <Crown className="h-5 w-5 text-amber-500" />}
                       {room.isRush && <Zap className="h-5 w-5 text-red-500" />}
                       <RoomStayCue
@@ -230,6 +235,10 @@ export default async function HousekeepingPage() {
                     taskRole={myRole}
                     bedsCompletedAt={room.bedsCompletedAt}
                     restCompletedAt={room.restCompletedAt}
+                    bathCompletedAt={room.bathCompletedAt}
+                    bedHousekeeperId={room.bedHousekeeperId}
+                    restHousekeeperId={room.restHousekeeperId}
+                    bathHousekeeperId={room.bathHousekeeperId}
                   />
                   <div className="flex flex-wrap gap-2">
                   <Link href={`/rooms/${room.id}`} className="rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted">

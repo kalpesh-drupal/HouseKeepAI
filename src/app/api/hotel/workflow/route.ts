@@ -8,6 +8,8 @@ const MANAGE_ROLES: UserRole[] = [
   UserRole.OWNER,
   UserRole.GENERAL_MANAGER,
   UserRole.EXECUTIVE_HOUSEKEEPER,
+  UserRole.HEAD_HOUSEKEEPER,
+  UserRole.HOUSEKEEPING_MANAGER,
 ];
 
 export async function GET() {

@@ -3,7 +3,7 @@ import { getLatestRoomDeskNotes, getRoomsForUser } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
 import { ROLE_LABELS } from "@/lib/utils";
 import Link from "next/link";
-import { ClipboardCheck, KeyRound, MessageSquare, Search, Sparkles, Wrench } from "lucide-react";
+import { ClipboardCheck, KeyRound, MessageSquare, Search, Sparkles, Upload, Wrench } from "lucide-react";
 import { RoomDeskNoteFeed } from "@/components/room-desk-note-feed";
 import { isDirtyForHousekeeping, isOnInspectionList } from "@/lib/mobile-routes";
 
@@ -37,14 +37,14 @@ export default async function MobileDashboardPage() {
       ? rooms.filter(
           (room) => room.housekeeperId === session.user.id && !isOnInspectionList(room.status, room.cleaningStatus)
         )
-      : role === "EXECUTIVE_HOUSEKEEPER"
+      : role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER"
         ? rooms.filter((room) => isDirtyForHousekeeping(room.status, room.cleaningStatus))
         : rooms;
   const dirty = housekeepingRooms.filter((room) => room.status === "VACANT_DIRTY" || room.status === "CLEANING").length;
   const housekeepingDetail =
     role === "HOUSEKEEPER" || role === "INSPECTOR"
       ? `${housekeepingRooms.length} assigned · ${dirty} to clean`
-      : role === "EXECUTIVE_HOUSEKEEPER"
+      : role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER"
         ? `${housekeepingRooms.length} dirty`
         : `${rooms.length} rooms · ${dirty} dirty`;
 
@@ -54,21 +54,21 @@ export default async function MobileDashboardPage() {
       title: "Housekeeping",
       detail: housekeepingDetail,
       icon: Sparkles,
-      show: ["HOUSEKEEPER", "EXECUTIVE_HOUSEKEEPER", "INSPECTOR", "OWNER", "GENERAL_MANAGER"].includes(role),
+      show: ["HOUSEKEEPER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "INSPECTOR", "OWNER", "GENERAL_MANAGER", "FRONT_DESK"].includes(role),
     },
     {
       href: "/m/maintenance",
       title: "Maintenance",
       detail: `${openTickets} open ticket${openTickets === 1 ? "" : "s"}`,
       icon: Wrench,
-      show: ["MAINTENANCE", "OWNER", "GENERAL_MANAGER", "FRONT_DESK"].includes(role),
+      show: ["MAINTENANCE", "OWNER", "GENERAL_MANAGER", "FRONT_DESK", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "EXECUTIVE_HOUSEKEEPER"].includes(role),
     },
     {
       href: "/m/inspection",
       title: "Ready to inspect",
       detail: `${pendingInspections} room${pendingInspections === 1 ? "" : "s"}`,
       icon: ClipboardCheck,
-      show: ["INSPECTOR", "EXECUTIVE_HOUSEKEEPER", "OWNER", "GENERAL_MANAGER"].includes(role),
+      show: ["INSPECTOR", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "OWNER", "GENERAL_MANAGER", "FRONT_DESK"].includes(role),
     },
     {
       href: "/m/lost-found",
@@ -76,6 +76,13 @@ export default async function MobileDashboardPage() {
       detail: "Log items with photos",
       icon: Search,
       show: true,
+    },
+    {
+      href: "/upload?mode=update",
+      title: "Upload housekeeping report",
+      detail: "Update Dirty / Clean room status",
+      icon: Upload,
+      show: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"].includes(role),
     },
     {
       href: "/m/messages",

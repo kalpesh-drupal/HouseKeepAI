@@ -31,23 +31,33 @@ export default async function MobileHousekeepingPage() {
   const rooms = loadedRooms.filter((room) => {
     if (isOnInspectionList(room.status, room.cleaningStatus)) return false;
     if (role === "HOUSEKEEPER" || role === "INSPECTOR") return isAssignedToRoom(room, session.user.id);
-    if (role === "EXECUTIVE_HOUSEKEEPER") return isDirtyForHousekeeping(room.status, room.cleaningStatus);
+    if (role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER") {
+      return isDirtyForHousekeeping(room.status, room.cleaningStatus);
+    }
     return true;
   });
   const myPublicAreas =
     role === "HOUSEKEEPER" || role === "INSPECTOR"
       ? publicAreas.filter((area) => area.housekeeperId === session.user.id)
-      : role === "EXECUTIVE_HOUSEKEEPER"
+      : role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER"
         ? publicAreas.filter((area) => area.status !== "CLEAN")
         : publicAreas;
   const visibleNotes =
-    role === "HOUSEKEEPER" || role === "INSPECTOR" || role === "EXECUTIVE_HOUSEKEEPER"
+    role === "HOUSEKEEPER" ||
+    role === "INSPECTOR" ||
+    role === "EXECUTIVE_HOUSEKEEPER" ||
+    role === "HEAD_HOUSEKEEPER" ||
+    role === "HOUSEKEEPING_MANAGER"
       ? deskNotes.filter((note) => rooms.some((room) => room.id === note.roomId))
       : deskNotes;
   const heading =
-    role === "EXECUTIVE_HOUSEKEEPER" ? "Dirty rooms" : role === "HOUSEKEEPER" || role === "INSPECTOR" ? "Your rooms" : "Today's Rooms";
+    role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER"
+      ? "Dirty rooms"
+      : role === "HOUSEKEEPER" || role === "INSPECTOR"
+        ? "Your rooms"
+        : "Today's Rooms";
   const summary =
-    role === "EXECUTIVE_HOUSEKEEPER"
+    role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER"
       ? `${rooms.length} dirty`
       : role === "HOUSEKEEPER" || role === "INSPECTOR"
         ? `${rooms.length} assigned to you`
@@ -92,7 +102,7 @@ export default async function MobileHousekeepingPage() {
 
       {rooms.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">
-          {role === "EXECUTIVE_HOUSEKEEPER"
+          {role === "EXECUTIVE_HOUSEKEEPER" || role === "HEAD_HOUSEKEEPER" || role === "HOUSEKEEPING_MANAGER"
             ? "No dirty rooms"
             : myPublicAreas.length > 0
               ? "No guest rooms assigned"
@@ -138,6 +148,7 @@ export default async function MobileHousekeepingPage() {
                 {(() => {
                   const role = taskRoleForUser(room, session.user.id, cleaningStyle);
                   if (role === "BEDS") return " · Beds";
+                  if (role === "BATH") return " · Bathroom";
                   if (role === "REST") return " · Rest of room";
                   return "";
                 })()}
@@ -159,6 +170,10 @@ export default async function MobileHousekeepingPage() {
                 taskRole={taskRoleForUser(room, session.user.id, cleaningStyle)}
                 bedsCompletedAt={room.bedsCompletedAt}
                 restCompletedAt={room.restCompletedAt}
+                bathCompletedAt={room.bathCompletedAt}
+                bedHousekeeperId={room.bedHousekeeperId}
+                restHousekeeperId={room.restHousekeeperId}
+                bathHousekeeperId={room.bathHousekeeperId}
               />
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Link

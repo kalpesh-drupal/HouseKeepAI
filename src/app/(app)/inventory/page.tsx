@@ -7,6 +7,8 @@ import { UserRole } from "@prisma/client";
 export default async function InventoryPage() {
   const session = await requireAuth([
     UserRole.EXECUTIVE_HOUSEKEEPER,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
     UserRole.GENERAL_MANAGER,
     UserRole.OWNER,
   ]);

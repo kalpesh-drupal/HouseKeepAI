@@ -17,6 +17,8 @@ export type AssignmentRoom = {
   bedHousekeeperName?: string | null;
   restHousekeeperId?: string | null;
   restHousekeeperName?: string | null;
+  bathHousekeeperId?: string | null;
+  bathHousekeeperName?: string | null;
 };
 
 export type AssignmentTarget = {
@@ -26,17 +28,21 @@ export type AssignmentTarget = {
   bedHousekeeperName?: string | null;
   restHousekeeperId?: string | null;
   restHousekeeperName?: string | null;
+  bathHousekeeperId?: string | null;
+  bathHousekeeperName?: string | null;
 };
 
 export function assignmentPersonLabel(input: {
   housekeeperName?: string | null;
   bedHousekeeperName?: string | null;
   restHousekeeperName?: string | null;
+  bathHousekeeperName?: string | null;
 }) {
-  if (input.bedHousekeeperName || input.restHousekeeperName) {
+  if (input.bedHousekeeperName || input.restHousekeeperName || input.bathHousekeeperName) {
     const beds = input.bedHousekeeperName || "Unassigned";
     const rest = input.restHousekeeperName || "Unassigned";
-    return `Beds: ${beds}, Rest: ${rest}`;
+    const bath = input.bathHousekeeperName;
+    return bath ? `Beds: ${beds}, Bath: ${bath}, Rest: ${rest}` : `Beds: ${beds}, Rest: ${rest}`;
   }
   return input.housekeeperName || null;
 }
@@ -45,7 +51,8 @@ function sameAssignment(room: AssignmentRoom, next: AssignmentTarget) {
   return (
     (room.housekeeperId ?? null) === (next.housekeeperId ?? null) &&
     (room.bedHousekeeperId ?? null) === (next.bedHousekeeperId ?? null) &&
-    (room.restHousekeeperId ?? null) === (next.restHousekeeperId ?? null)
+    (room.restHousekeeperId ?? null) === (next.restHousekeeperId ?? null) &&
+    (room.bathHousekeeperId ?? null) === (next.bathHousekeeperId ?? null)
   );
 }
 
@@ -53,10 +60,15 @@ function hasAssignee(room: {
   housekeeperId?: string | null;
   bedHousekeeperId?: string | null;
   restHousekeeperId?: string | null;
+  bathHousekeeperId?: string | null;
   housekeeperName?: string | null;
 }) {
   return Boolean(
-    room.housekeeperId || room.bedHousekeeperId || room.restHousekeeperId || room.housekeeperName
+    room.housekeeperId ||
+      room.bedHousekeeperId ||
+      room.restHousekeeperId ||
+      room.bathHousekeeperId ||
+      room.housekeeperName
   );
 }
 
@@ -67,6 +79,7 @@ export async function loadAssignmentRooms(hotelId: string, roomIds: string[]) {
       housekeeper: { select: { name: true } },
       bedHousekeeper: { select: { name: true } },
       restHousekeeper: { select: { name: true } },
+      bathHousekeeper: { select: { name: true } },
     },
   });
   return rooms.map((room) => ({
@@ -79,11 +92,14 @@ export async function loadAssignmentRooms(hotelId: string, roomIds: string[]) {
       housekeeperName: room.housekeeper?.name ?? null,
       bedHousekeeperName: room.bedHousekeeper?.name ?? null,
       restHousekeeperName: room.restHousekeeper?.name ?? null,
+      bathHousekeeperName: room.bathHousekeeper?.name ?? null,
     }),
     bedHousekeeperId: room.bedHousekeeperId,
     bedHousekeeperName: room.bedHousekeeper?.name ?? null,
     restHousekeeperId: room.restHousekeeperId,
     restHousekeeperName: room.restHousekeeper?.name ?? null,
+    bathHousekeeperId: room.bathHousekeeperId,
+    bathHousekeeperName: room.bathHousekeeper?.name ?? null,
   }));
 }
 
@@ -103,7 +119,10 @@ export async function recordRoomAssignments(input: {
   });
   const day = hotel?.businessDate ?? businessDate(new Date(), hotel?.timezone);
   const nextAssigned = Boolean(
-    input.next.housekeeperId || input.next.bedHousekeeperId || input.next.restHousekeeperId
+    input.next.housekeeperId ||
+    input.next.bedHousekeeperId ||
+    input.next.restHousekeeperId ||
+    input.next.bathHousekeeperId
   );
 
   await prisma.roomAssignmentEvent.createMany({

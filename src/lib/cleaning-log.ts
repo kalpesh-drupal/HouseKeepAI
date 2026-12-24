@@ -113,7 +113,7 @@ export async function finishCleaningSession(input: {
   cleaningStartedAt: Date | null;
   outcome: "CLEAN" | "READY_TO_INSPECT";
   taskRole?: CleaningTaskRole;
-}) {
+}): Promise<number> {
   const finishedAt = new Date();
   const outcome = input.outcome === "CLEAN" ? CleaningOutcome.CLEAN : CleaningOutcome.READY_TO_INSPECT;
   const taskRole = input.taskRole ?? CleaningTaskRole.SOLO;
@@ -130,6 +130,7 @@ export async function finishCleaningSession(input: {
         where: {
           roomId: input.roomId,
           id: { not: open.id },
+          taskRole,
           businessDate: open.businessDate,
           outcome: { in: [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT, CleaningOutcome.RESTARTED] },
           durationSeconds: { gte: DUPLICATE_CLEAN_SECONDS },
@@ -138,7 +139,7 @@ export async function finishCleaningSession(input: {
       });
       if (prior) {
         await prisma.cleaningSession.deleteMany({ where: { id: open.id, finishedAt: null } });
-        return;
+        return durationSeconds;
       }
     }
     // Prefer the assigned cleaner on the open session so later unassign/reassign
@@ -155,7 +156,7 @@ export async function finishCleaningSession(input: {
         housekeeperName: open.housekeeperName ?? (await housekeeperName(housekeeperId)),
       },
     });
-    return;
+    return durationSeconds;
   }
 
   // Always write a finished session so desk mark-clean / ready-to-inspect still
@@ -167,13 +168,14 @@ export async function finishCleaningSession(input: {
     const prior = await prisma.cleaningSession.findFirst({
       where: {
         roomId: input.roomId,
+        taskRole,
         businessDate: businessDate(startedAt, zone),
         outcome: { in: [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT] },
         durationSeconds: { gte: DUPLICATE_CLEAN_SECONDS },
       },
       select: { id: true },
     });
-    if (prior) return;
+    if (prior) return durationSeconds;
   }
   await prisma.cleaningSession.create({
     data: {
@@ -190,4 +192,51 @@ export async function finishCleaningSession(input: {
       outcome,
     },
   });
+  return durationSeconds;
+}
+
+/** Store the summed labor time for a finished team clean. */
+export async function recordTeamTotalSession(input: {
+  hotelId: string;
+  roomId: string;
+  roomNumber: string;
+  durationSeconds: number;
+  outcome: "CLEAN" | "READY_TO_INSPECT";
+}) {
+  const finishedAt = new Date();
+  const zone = await hotelZone(input.hotelId);
+  const day = businessDate(finishedAt, zone);
+  const parts = await prisma.cleaningSession.findMany({
+    where: {
+      roomId: input.roomId,
+      businessDate: day,
+      taskRole: { in: [CleaningTaskRole.BEDS, CleaningTaskRole.REST, CleaningTaskRole.BATH] },
+      finishedAt: { not: null },
+    },
+    orderBy: { startedAt: "asc" },
+  });
+  const startedAt = parts[0]?.startedAt ?? finishedAt;
+  const outcome = input.outcome === "CLEAN" ? CleaningOutcome.CLEAN : CleaningOutcome.READY_TO_INSPECT;
+  const existing = await prisma.cleaningSession.findFirst({
+    where: { roomId: input.roomId, businessDate: day, taskRole: CleaningTaskRole.TOTAL },
+    select: { id: true },
+  });
+  const data = {
+    hotelId: input.hotelId,
+    roomId: input.roomId,
+    roomNumber: input.roomNumber,
+    housekeeperId: null as string | null,
+    housekeeperName: "Team total",
+    taskRole: CleaningTaskRole.TOTAL,
+    businessDate: day,
+    startedAt,
+    finishedAt,
+    durationSeconds: Math.max(0, input.durationSeconds),
+    outcome,
+  };
+  if (existing) {
+    await prisma.cleaningSession.update({ where: { id: existing.id }, data });
+    return;
+  }
+  await prisma.cleaningSession.create({ data });
 }

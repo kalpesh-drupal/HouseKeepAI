@@ -86,7 +86,7 @@ export default async function MobileRoomPage({
       <p className="text-sm text-muted-foreground">
         Guest: {room.guestName || "—"} · {guestStayLabel(room.guestStatus, room.status).label} · HK:{" "}
         {assignmentLabel(room)} · Est. {room.estimatedMinutes} min
-        {myRole === "BEDS" ? " · Your job: Beds" : myRole === "REST" ? " · Your job: Rest of room" : ""}
+        {myRole === "BEDS" ? " · Your job: Beds" : myRole === "BATH" ? " · Your job: Bathroom" : myRole === "REST" ? " · Your job: Rest of room" : ""}
       </p>
 
       <MobileRoomWork
@@ -100,6 +100,10 @@ export default async function MobileRoomPage({
         taskRole={myRole}
         bedsCompletedAt={room.bedsCompletedAt}
         restCompletedAt={room.restCompletedAt}
+        bathCompletedAt={room.bathCompletedAt}
+        bedHousekeeperId={room.bedHousekeeperId}
+        restHousekeeperId={room.restHousekeeperId}
+        bathHousekeeperId={room.bathHousekeeperId}
         initialPanel={initialPanel}
       />
 

@@ -12,6 +12,8 @@ enum UserRole {
   GENERAL_MANAGER
   FRONT_DESK
   EXECUTIVE_HOUSEKEEPER
+  HEAD_HOUSEKEEPER
+  HOUSEKEEPING_MANAGER
   HOUSEKEEPER
   MAINTENANCE
   INSPECTOR
@@ -83,6 +85,7 @@ enum CleaningStyle {
   /// One housekeeper cleans the whole room.
   SOLO
   /// One person makes beds; another cleans the rest of the room.
+  /// A third person can clean the bathroom.
   TEAM
 }
 
@@ -91,6 +94,9 @@ enum CleaningTaskRole {
   SOLO
   BEDS
   REST
+  BATH
+  /// Sum of every team member's time for the whole room.
+  TOTAL
 }
 
 enum TicketPriority {
@@ -225,6 +231,7 @@ model User {
   name         String
   role         UserRole
   active       Boolean  @default(true)
+  mustChangePassword Boolean @default(false)
   hotelId      String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -233,6 +240,7 @@ model User {
   assignedRooms      Room[]              @relation("AssignedHousekeeper")
   bedAssignedRooms   Room[]              @relation("AssignedBedHousekeeper")
   restAssignedRooms  Room[]              @relation("AssignedRestHousekeeper")
+  bathAssignedRooms  Room[]              @relation("AssignedBathHousekeeper")
   inspectedRooms     Room[]              @relation("AssignedInspector")
   maintenanceTickets MaintenanceTicket[] @relation("AssignedTechnician")
   inspections        Inspection[]
@@ -291,10 +299,22 @@ model Room {
   bedHousekeeperId String?
   /// Team mode: housekeeper who cleans the rest of the room.
   restHousekeeperId String?
+  /// Team mode: optional third housekeeper who cleans the bathroom.
+  bathHousekeeperId String?
   /// When the beds person finished their part (team mode).
   bedsCompletedAt DateTime?
   /// When the rest-of-room person finished their part (team mode).
   restCompletedAt DateTime?
+  /// When the bathroom person finished their part (team mode).
+  bathCompletedAt DateTime?
+  /// Seconds the beds person spent, stored when they mark beds done.
+  bedsDurationSeconds Int?
+  /// Seconds the rest-of-room person spent, stored when they mark rest done.
+  restDurationSeconds Int?
+  /// Seconds the bathroom person spent, stored when they mark bathroom done.
+  bathDurationSeconds Int?
+  /// Sum of team part times for the last finished clean of this room.
+  totalCleanDurationSeconds Int?
   inspectorId     String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -303,6 +323,7 @@ model Room {
   housekeeper        User?               @relation("AssignedHousekeeper", fields: [housekeeperId], references: [id])
   bedHousekeeper     User?               @relation("AssignedBedHousekeeper", fields: [bedHousekeeperId], references: [id])
   restHousekeeper    User?               @relation("AssignedRestHousekeeper", fields: [restHousekeeperId], references: [id])
+  bathHousekeeper    User?               @relation("AssignedBathHousekeeper", fields: [bathHousekeeperId], references: [id])
   inspector          User?               @relation("AssignedInspector", fields: [inspectorId], references: [id])
   checklistItems     ChecklistItem[]
   inspections        Inspection[]
@@ -318,6 +339,7 @@ model Room {
   @@index([hotelId, housekeeperId])
   @@index([hotelId, bedHousekeeperId])
   @@index([hotelId, restHousekeeperId])
+  @@index([hotelId, bathHousekeeperId])
   @@index([hotelId, floor, number])
   @@index([hotelId, arrivalDate])
   @@index([hotelId, departureDate])
@@ -726,7 +748,7 @@ model CleaningSession {
   roomNumber      String
   housekeeperId   String?
   housekeeperName String?
-  /// SOLO whole room, or BEDS / REST part in team mode.
+  /// SOLO whole room, BEDS / REST / BATH part, or TOTAL team labor for the room.
   taskRole        CleaningTaskRole  @default(SOLO)
   businessDate    DateTime
   startedAt       DateTime

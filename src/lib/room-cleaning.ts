@@ -9,7 +9,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { INSPECTION_CHECKLIST_ITEMS } from "@/lib/utils";
 import { resetRoomChecklist } from "@/lib/room-inventory";
-import { finishCleaningSession } from "@/lib/cleaning-log";
+import { finishCleaningSession, recordTeamTotalSession } from "@/lib/cleaning-log";
 import { enqueuePortalMarkCleanWhenReady } from "@/lib/pms/clean-hold";
 import { isTeamAssigned, teamPartsComplete } from "@/lib/cleaning-style";
 import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
@@ -24,8 +24,14 @@ type RoomWork = {
   housekeeperId: string | null;
   bedHousekeeperId?: string | null;
   restHousekeeperId?: string | null;
+  bathHousekeeperId?: string | null;
   bedsCompletedAt?: Date | null;
   restCompletedAt?: Date | null;
+  bathCompletedAt?: Date | null;
+  bedsDurationSeconds?: number | null;
+  restDurationSeconds?: number | null;
+  bathDurationSeconds?: number | null;
+  totalCleanDurationSeconds?: number | null;
   inspectorId: string | null;
   cleaningStartedAt: Date | null;
 };
@@ -66,7 +72,11 @@ async function closePendingInspections(roomId: string, status: "APPROVED" | "REJ
 async function inspectorFor(room: RoomWork, actorId: string) {
   if (room.inspectorId) return room.inspectorId;
   const head = await prisma.user.findFirst({
-    where: { hotelId: room.hotelId, role: UserRole.EXECUTIVE_HOUSEKEEPER, active: true },
+    where: {
+      hotelId: room.hotelId,
+      role: { in: [UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER] },
+      active: true,
+    },
     select: { id: true },
   });
   return head?.id ?? actorId;
@@ -113,6 +123,7 @@ async function finalizeRoomClean(room: RoomWork, actorId: string, actorIsStaff: 
       cleaningStartedAt: null,
       bedsCompletedAt: null,
       restCompletedAt: null,
+      bathCompletedAt: null,
       housekeeperId: claimingFinish ? claimHousekeeper(room, actorId, actorIsStaff) : room.housekeeperId,
     },
   });
@@ -152,6 +163,7 @@ async function finalizeRoomReadyToInspect(room: RoomWork, actorId: string, actor
       cleaningStartedAt: null,
       bedsCompletedAt: null,
       restCompletedAt: null,
+      bathCompletedAt: null,
       inspectorId,
       housekeeperId: claimHousekeeper(room, actorId, actorIsStaff),
     },
@@ -191,9 +203,17 @@ export async function markRoomReadyToInspect(room: RoomWork, actorId: string, ac
   await finalizeRoomReadyToInspect(room, actorId, actorIsStaff);
 }
 
+function durationFieldFor(taskRole: CleaningTaskRole) {
+  if (taskRole === CleaningTaskRole.BEDS) return "bedsDurationSeconds" as const;
+  if (taskRole === CleaningTaskRole.REST) return "restDurationSeconds" as const;
+  if (taskRole === CleaningTaskRole.BATH) return "bathDurationSeconds" as const;
+  return null;
+}
+
 /**
- * Team mode: finish beds or rest for this actor. When both parts are done,
- * finalize the room (mark clean or ready to inspect).
+ * Team mode: finish beds, bathroom, or rest for this actor.
+ * Each part keeps its own time. When every assigned part is done,
+ * store the room total as the sum of those times.
  */
 export async function completeTeamTask(input: {
   room: RoomWork;
@@ -212,34 +232,67 @@ export async function completeTeamTask(input: {
     taskRole === CleaningTaskRole.REST || taskRole === CleaningTaskRole.SOLO
       ? now
       : room.restCompletedAt ?? null;
+  const nextBath =
+    taskRole === CleaningTaskRole.BATH || taskRole === CleaningTaskRole.SOLO
+      ? now
+      : room.bathCompletedAt ?? null;
 
-  const bothDone =
+  const allDone =
     taskRole === CleaningTaskRole.SOLO ||
     teamPartsComplete({
       bedsCompletedAt: nextBeds,
       restCompletedAt: nextRest,
+      bathCompletedAt: nextBath,
       bedHousekeeperId: room.bedHousekeeperId ?? null,
       restHousekeeperId: room.restHousekeeperId ?? null,
+      bathHousekeeperId: room.bathHousekeeperId ?? null,
     });
 
-  // Credit this person's task as finished. Room outcome applies only when both parts are done.
-  await finishCleaningSession({
+  // Credit this person's task as finished. Room outcome applies only when every part is done.
+  const durationSeconds = await finishCleaningSession({
     hotelId: room.hotelId,
     roomId: room.id,
     roomNumber: room.number,
     housekeeperId: actorId,
     cleaningStartedAt: room.cleaningStartedAt,
-    outcome: bothDone ? finalOutcome : "CLEAN",
+    outcome: allDone ? finalOutcome : "CLEAN",
     taskRole,
   });
+
+  const durationField = durationFieldFor(taskRole);
+  const nextBedsDuration =
+    taskRole === CleaningTaskRole.BEDS || taskRole === CleaningTaskRole.SOLO
+      ? durationSeconds
+      : room.bedsDurationSeconds ?? null;
+  const nextRestDuration =
+    taskRole === CleaningTaskRole.REST || taskRole === CleaningTaskRole.SOLO
+      ? durationSeconds
+      : room.restDurationSeconds ?? null;
+  const nextBathDuration =
+    taskRole === CleaningTaskRole.BATH
+      ? durationSeconds
+      : room.bathDurationSeconds ?? null;
+  const totalDuration =
+    (room.bedHousekeeperId || taskRole === CleaningTaskRole.BEDS || taskRole === CleaningTaskRole.SOLO
+      ? nextBedsDuration ?? 0
+      : 0) +
+    (room.restHousekeeperId || taskRole === CleaningTaskRole.REST || taskRole === CleaningTaskRole.SOLO
+      ? nextRestDuration ?? 0
+      : 0) +
+    (room.bathHousekeeperId || taskRole === CleaningTaskRole.BATH ? nextBathDuration ?? 0 : 0);
 
   const updated = {
     ...room,
     bedsCompletedAt: nextBeds,
     restCompletedAt: nextRest,
+    bathCompletedAt: nextBath,
+    bedsDurationSeconds: nextBedsDuration,
+    restDurationSeconds: nextRestDuration,
+    bathDurationSeconds: nextBathDuration,
+    totalCleanDurationSeconds: allDone ? totalDuration : room.totalCleanDurationSeconds ?? null,
   };
 
-  if (!bothDone) {
+  if (!allDone) {
     await prisma.room.update({
       where: { id: room.id },
       data: {
@@ -248,10 +301,30 @@ export async function completeTeamTask(input: {
         manualLock: true,
         bedsCompletedAt: nextBeds,
         restCompletedAt: nextRest,
+        bathCompletedAt: nextBath,
+        ...(durationField ? { [durationField]: durationSeconds } : {}),
       },
     });
     return { roomComplete: false };
   }
+
+  await prisma.room.update({
+    where: { id: room.id },
+    data: {
+      bedsCompletedAt: nextBeds,
+      restCompletedAt: nextRest,
+      bathCompletedAt: nextBath,
+      ...(durationField ? { [durationField]: durationSeconds } : {}),
+      totalCleanDurationSeconds: totalDuration,
+    },
+  });
+  await recordTeamTotalSession({
+    hotelId: room.hotelId,
+    roomId: room.id,
+    roomNumber: room.number,
+    durationSeconds: totalDuration,
+    outcome: finalOutcome,
+  });
 
   if (finishedCleaning(room) || room.status === RoomStatus.CLEANING) {
     await consumeSupplies(room.hotelId);
@@ -267,11 +340,12 @@ export async function completeTeamTask(input: {
 
 export function roomUsesTeamFlow(
   style: CleaningStyle,
-  room: { bedHousekeeperId?: string | null; restHousekeeperId?: string | null }
+  room: { bedHousekeeperId?: string | null; restHousekeeperId?: string | null; bathHousekeeperId?: string | null }
 ) {
   return style === CleaningStyle.TEAM && isTeamAssigned({
     bedHousekeeperId: room.bedHousekeeperId ?? null,
     restHousekeeperId: room.restHousekeeperId ?? null,
+    bathHousekeeperId: room.bathHousekeeperId ?? null,
   });
 }
 
@@ -286,6 +360,11 @@ export async function sendRoomBackDirty(room: RoomWork) {
       cleaningStartedAt: null,
       bedsCompletedAt: null,
       restCompletedAt: null,
+      bathCompletedAt: null,
+      bedsDurationSeconds: null,
+      restDurationSeconds: null,
+      bathDurationSeconds: null,
+      totalCleanDurationSeconds: null,
       pmsCleanDeferred: false,
       lastAppCleanAt: null,
     },
@@ -305,6 +384,11 @@ export async function markRoomDirty(room: RoomWork) {
       cleaningStartedAt: null,
       bedsCompletedAt: null,
       restCompletedAt: null,
+      bathCompletedAt: null,
+      bedsDurationSeconds: null,
+      restDurationSeconds: null,
+      bathDurationSeconds: null,
+      totalCleanDurationSeconds: null,
       pmsCleanDeferred: false,
       lastAppCleanAt: null,
     },

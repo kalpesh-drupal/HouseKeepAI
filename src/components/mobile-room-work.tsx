@@ -8,7 +8,7 @@ import { offlineAwareFetch } from "@/lib/offline/queue";
 import { useI18n } from "@/lib/i18n/context";
 import { cn } from "@/lib/utils";
 import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
-import { finishLabelForTask, myPartCompleted } from "@/lib/cleaning-style";
+import { finishLabelForTask, isTeamPartRole, myPartCompleted, startLabelForTask, waitingOnTeamLabel } from "@/lib/cleaning-style";
 import { MobileLostFoundForm } from "@/components/mobile-lost-found-form";
 import { MobileIssueForm } from "@/components/mobile-issue-form";
 
@@ -36,6 +36,10 @@ export function MobileRoomWork({
   taskRole = null,
   bedsCompletedAt = null,
   restCompletedAt = null,
+  bathCompletedAt = null,
+  bedHousekeeperId = null,
+  restHousekeeperId = null,
+  bathHousekeeperId = null,
   initialPanel = null,
 }: {
   roomId: string;
@@ -48,6 +52,10 @@ export function MobileRoomWork({
   taskRole?: CleaningTaskRole | null;
   bedsCompletedAt?: Date | string | null;
   restCompletedAt?: Date | string | null;
+  bathCompletedAt?: Date | string | null;
+  bedHousekeeperId?: string | null;
+  restHousekeeperId?: string | null;
+  bathHousekeeperId?: string | null;
   initialPanel?: Panel;
 }) {
   const router = useRouter();
@@ -204,12 +212,12 @@ export function MobileRoomWork({
     [t]
   );
 
-  const teamPart =
-    taskRole === CleaningTaskRole.BEDS || taskRole === CleaningTaskRole.REST;
+  const teamPart = isTeamPartRole(taskRole);
   const partDone = myPartCompleted(
     {
       bedsCompletedAt: bedsCompletedAt ? new Date(bedsCompletedAt) : null,
       restCompletedAt: restCompletedAt ? new Date(restCompletedAt) : null,
+      bathCompletedAt: bathCompletedAt ? new Date(bathCompletedAt) : null,
     },
     taskRole
   );
@@ -228,12 +236,7 @@ export function MobileRoomWork({
     : inspectWorkflow
       ? t("readyToInspect")
       : t("markClean");
-  const startLabel =
-    taskRole === CleaningTaskRole.BEDS
-      ? "Start beds"
-      : taskRole === CleaningTaskRole.REST
-        ? "Start rest of room"
-        : t("startCleaning");
+  const startLabel = teamPart ? startLabelForTask(taskRole) : t("startCleaning");
   const finishClass = inspectWorkflow
     ? "col-span-2 rounded-xl bg-amber-500 px-3 py-3 text-sm font-medium text-white disabled:opacity-50"
     : "col-span-2 rounded-xl bg-green-600 px-3 py-3 text-sm font-medium text-white disabled:opacity-50";
@@ -243,12 +246,17 @@ export function MobileRoomWork({
       <div className="grid grid-cols-2 gap-2">
         {partDone && (
           <p className="col-span-2 text-sm text-muted-foreground">
-            Your part is done
-            {taskRole === CleaningTaskRole.BEDS
-              ? " (beds). Waiting for rest of room."
-              : taskRole === CleaningTaskRole.REST
-                ? " (rest of room). Waiting for beds."
-                : "."}
+            Your part is done. {waitingOnTeamLabel(
+              {
+                bedHousekeeperId,
+                restHousekeeperId,
+                bathHousekeeperId,
+                bedsCompletedAt,
+                restCompletedAt,
+                bathCompletedAt,
+              },
+              taskRole
+            )}
           </p>
         )}
         {showStart && (
@@ -263,7 +271,7 @@ export function MobileRoomWork({
             </button>
             <p className="col-span-2 text-xs text-muted-foreground">
               {teamPart
-                ? "Start your part, then mark it done. Room finishes when both parts are done."
+                ? "Start your part, then mark it done. Room finishes when every assigned part is done."
                 : inspectWorkflow
                   ? "Click Start cleaning first. Then send ready to inspect."
                   : "Click Start cleaning first. Mark clean appears after you start."}

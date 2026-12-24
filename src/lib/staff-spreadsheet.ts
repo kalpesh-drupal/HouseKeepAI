@@ -3,51 +3,30 @@ import { ROLE_LABELS } from "@/lib/utils";
 
 export const STAFF_IMPORT_MAX_ROWS = 200;
 export const STAFF_DEFAULT_PASSWORD = "password123";
+export const STAFF_IMPORT_ROLE = UserRole.HOUSEKEEPER;
 
 export type StaffSpreadsheetRow = {
   row: number;
+  firstName: string;
+  lastName: string;
   name: string;
   email: string;
-  role: UserRole | null;
-  roleRaw: string;
-  active: boolean | null;
-  statusRaw: string;
-  password: string;
 };
 
-const HEADER_MAP: Record<string, keyof Omit<StaffSpreadsheetRow, "row" | "role" | "active">> = {
+const HEADER_MAP: Record<string, "firstName" | "lastName" | "name" | "email"> = {
+  "first name": "firstName",
+  firstname: "firstName",
+  first: "firstName",
+  "given name": "firstName",
+  "last name": "lastName",
+  lastname: "lastName",
+  last: "lastName",
+  surname: "lastName",
+  "family name": "lastName",
   name: "name",
   "full name": "name",
-  employee: "name",
-  "employee name": "name",
-  staff: "name",
-  "staff name": "name",
   email: "email",
   "email address": "email",
-  role: "roleRaw",
-  "job title": "roleRaw",
-  title: "roleRaw",
-  status: "statusRaw",
-  active: "statusRaw",
-  password: "password",
-  "temp password": "password",
-  "temporary password": "password",
-};
-
-const ROLE_ALIASES: Record<string, UserRole> = {
-  owner: UserRole.OWNER,
-  gm: UserRole.GENERAL_MANAGER,
-  "general manager": UserRole.GENERAL_MANAGER,
-  generalmanager: UserRole.GENERAL_MANAGER,
-  "front desk": UserRole.FRONT_DESK,
-  frontdesk: UserRole.FRONT_DESK,
-  "executive housekeeper": UserRole.EXECUTIVE_HOUSEKEEPER,
-  executivehousekeeper: UserRole.EXECUTIVE_HOUSEKEEPER,
-  ehk: UserRole.EXECUTIVE_HOUSEKEEPER,
-  housekeeper: UserRole.HOUSEKEEPER,
-  hk: UserRole.HOUSEKEEPER,
-  maintenance: UserRole.MAINTENANCE,
-  inspector: UserRole.INSPECTOR,
 };
 
 function normalizeHeader(value: string) {
@@ -64,28 +43,16 @@ function cellToString(value: unknown) {
   return String(value).trim();
 }
 
-export function parseStaffRole(raw: string): UserRole | null {
-  const key = normalizeHeader(raw).replace(/\s+/g, " ");
-  if (!key) return null;
-  const compact = key.replace(/\s+/g, "");
-  if (ROLE_ALIASES[key]) return ROLE_ALIASES[key];
-  if (ROLE_ALIASES[compact]) return ROLE_ALIASES[compact];
-  const enumKey = raw.trim().toUpperCase().replace(/[\s-]+/g, "_");
-  if ((Object.values(UserRole) as string[]).includes(enumKey)) {
-    return enumKey as UserRole;
-  }
-  const labeled = (Object.entries(ROLE_LABELS) as [UserRole, string][]).find(
-    ([, label]) => normalizeHeader(label) === key,
-  );
-  return labeled?.[0] ?? null;
+export function splitStaffName(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return {
+    firstName: parts[0] || "",
+    lastName: parts.slice(1).join(" "),
+  };
 }
 
-export function parseStaffStatus(raw: string): boolean | null {
-  const key = normalizeHeader(raw);
-  if (!key) return null;
-  if (["active", "yes", "true", "1", "enabled"].includes(key)) return true;
-  if (["inactive", "no", "false", "0", "disabled"].includes(key)) return false;
-  return null;
+export function staffDisplayName(firstName: string, lastName: string) {
+  return [firstName.trim(), lastName.trim()].filter(Boolean).join(" ");
 }
 
 function splitCsvLine(line: string) {
@@ -125,41 +92,39 @@ export function parseStaffCsv(text: string): StaffSpreadsheetRow[] {
   }
   const headers = splitCsvLine(lines[0]).map(normalizeHeader);
   const mapped = headers.map((header) => HEADER_MAP[header] ?? null);
-  if (!mapped.includes("name") || !mapped.includes("email") || !mapped.includes("roleRaw")) {
-    throw new Error("Use columns: Name, Email, Role. Status and Password are optional.");
+  const hasFirstLast = mapped.includes("firstName") && mapped.includes("lastName");
+  const hasFullName = mapped.includes("name");
+  if ((!hasFirstLast && !hasFullName) || !mapped.includes("email")) {
+    throw new Error("Use columns: First Name, Last Name, Email.");
   }
 
   const rows: StaffSpreadsheetRow[] = [];
   for (let index = 1; index < lines.length; index += 1) {
     const cells = splitCsvLine(lines[index]);
-    const record = {
-      name: "",
-      email: "",
-      roleRaw: "",
-      statusRaw: "",
-      password: "",
-    };
+    const record = { firstName: "", lastName: "", name: "", email: "" };
     mapped.forEach((field, cellIndex) => {
       if (!field) return;
       record[field] = cellToString(cells[cellIndex]);
     });
-    if (!record.name && !record.email && !record.roleRaw && !record.statusRaw && !record.password) {
+    if (!record.firstName && !record.lastName && record.name) {
+      const split = splitStaffName(record.name);
+      record.firstName = split.firstName;
+      record.lastName = split.lastName;
+    }
+    if (!record.firstName && !record.lastName && !record.email) {
       continue;
     }
     rows.push({
       row: index + 1,
-      name: record.name,
+      firstName: record.firstName,
+      lastName: record.lastName,
+      name: staffDisplayName(record.firstName, record.lastName),
       email: record.email.toLowerCase(),
-      role: parseStaffRole(record.roleRaw),
-      roleRaw: record.roleRaw,
-      active: parseStaffStatus(record.statusRaw),
-      statusRaw: record.statusRaw,
-      password: record.password,
     });
   }
 
   if (!rows.length) {
-    throw new Error("No staff rows found. Use columns: Name, Email, Role.");
+    throw new Error("No staff rows found. Use columns: First Name, Last Name, Email.");
   }
   if (rows.length > STAFF_IMPORT_MAX_ROWS) {
     throw new Error(`You can import up to ${STAFF_IMPORT_MAX_ROWS} staff at a time.`);
@@ -186,18 +151,22 @@ export async function parseStaffSpreadsheet(buffer: Buffer, filename: string) {
 export function staffExportRows(
   users: Array<{ name: string; email: string; role: UserRole; active: boolean }>,
 ) {
-  return users.map((user) => ({
-    Name: user.name,
-    Email: user.email,
-    Role: ROLE_LABELS[user.role],
-    Status: user.active ? "Active" : "Inactive",
-  }));
+  return users.map((user) => {
+    const split = splitStaffName(user.name);
+    return {
+      "First Name": split.firstName,
+      "Last Name": split.lastName,
+      Email: user.email,
+      Role: ROLE_LABELS[user.role],
+      Status: user.active ? "Active" : "Inactive",
+    };
+  });
 }
 
 export function staffTemplateCsv() {
   return [
-    "Name,Email,Role,Status,Password",
-    "Jane Housekeeper,jane.housekeeper@example.com,Housekeeper,Active,password123",
-    "Sam Inspector,sam.inspector@example.com,Inspector,Active,",
+    "First Name,Last Name,Email",
+    "Jane,Housekeeper,jane.housekeeper@example.com",
+    "Sam,Inspector,sam.inspector@example.com",
   ].join("\n");
 }

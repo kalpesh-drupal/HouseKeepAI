@@ -113,17 +113,20 @@ export default async function FrontDeskPage() {
                   (room) =>
                     room.housekeeperId === hk.id ||
                     room.bedHousekeeperId === hk.id ||
-                    room.restHousekeeperId === hk.id
+                    room.restHousekeeperId === hk.id ||
+                    room.bathHousekeeperId === hk.id
                 )
                 .map((room) => {
                   const roles: string[] = [];
                   if (room.bedHousekeeperId === hk.id) roles.push("Beds");
+                  if (room.bathHousekeeperId === hk.id) roles.push("Bath");
                   if (room.restHousekeeperId === hk.id) roles.push("Rest");
                   if (
                     !roles.length &&
                     room.housekeeperId === hk.id &&
                     !room.bedHousekeeperId &&
-                    !room.restHousekeeperId
+                    !room.restHousekeeperId &&
+                    !room.bathHousekeeperId
                   ) {
                     roles.push("Whole");
                   }

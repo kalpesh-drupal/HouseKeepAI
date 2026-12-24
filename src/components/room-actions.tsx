@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 import { offlineAwareFetch } from "@/lib/offline/queue";
 import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
 import { canInspectRooms, canSetRoomHkStatus } from "@/lib/utils";
-import { finishLabelForTask, myPartCompleted } from "@/lib/cleaning-style";
+import { finishLabelForTask, isTeamPartRole, myPartCompleted, startLabelForTask, waitingOnTeamLabel } from "@/lib/cleaning-style";
 
 interface RoomActionsProps {
   roomId: string;
@@ -18,6 +18,10 @@ interface RoomActionsProps {
   taskRole?: CleaningTaskRole | null;
   bedsCompletedAt?: Date | string | null;
   restCompletedAt?: Date | string | null;
+  bathCompletedAt?: Date | string | null;
+  bedHousekeeperId?: string | null;
+  restHousekeeperId?: string | null;
+  bathHousekeeperId?: string | null;
   isVip?: boolean;
   isRush?: boolean;
 }
@@ -27,6 +31,8 @@ const MANAGER_ROLES: UserRole[] = [
   UserRole.GENERAL_MANAGER,
   UserRole.OWNER,
   UserRole.EXECUTIVE_HOUSEKEEPER,
+  UserRole.HEAD_HOUSEKEEPER,
+  UserRole.HOUSEKEEPING_MANAGER,
 ];
 
 export function RoomActions({
@@ -38,6 +44,10 @@ export function RoomActions({
   taskRole = null,
   bedsCompletedAt = null,
   restCompletedAt = null,
+  bathCompletedAt = null,
+  bedHousekeeperId = null,
+  restHousekeeperId = null,
+  bathHousekeeperId = null,
   isVip,
   isRush,
 }: RoomActionsProps) {
@@ -48,12 +58,12 @@ export function RoomActions({
   const deskCanSet = canSetRoomHkStatus(userRole);
   const isHousekeeper = userRole === UserRole.HOUSEKEEPER;
   const inspectWorkflow = cleaningWorkflow === CleaningWorkflow.INSPECT;
-  const teamPart =
-    taskRole === CleaningTaskRole.BEDS || taskRole === CleaningTaskRole.REST;
+  const teamPart = isTeamPartRole(taskRole);
   const partDone = myPartCompleted(
     {
       bedsCompletedAt: bedsCompletedAt ? new Date(bedsCompletedAt) : null,
       restCompletedAt: restCompletedAt ? new Date(restCompletedAt) : null,
+      bathCompletedAt: bathCompletedAt ? new Date(bathCompletedAt) : null,
     },
     taskRole
   );
@@ -98,11 +108,7 @@ export function RoomActions({
   const buttons: { action: string; label: string; show: boolean }[] = [
     {
       action: "start_cleaning",
-      label: taskRole === CleaningTaskRole.BEDS
-        ? "Start beds"
-        : taskRole === CleaningTaskRole.REST
-          ? "Start rest of room"
-          : "Start Cleaning",
+      label: teamPart ? startLabelForTask(taskRole) : "Start Cleaning",
       show: showStart,
     },
     {
@@ -140,12 +146,17 @@ export function RoomActions({
       <h2 className="mb-4 font-semibold">Actions</h2>
       {partDone && (
         <p className="mb-3 text-sm text-muted-foreground">
-          Your part is done
-          {taskRole === CleaningTaskRole.BEDS
-            ? " (beds). Waiting for rest of room."
-            : taskRole === CleaningTaskRole.REST
-              ? " (rest of room). Waiting for beds."
-              : "."}
+          Your part is done. {waitingOnTeamLabel(
+            {
+              bedHousekeeperId,
+              restHousekeeperId,
+              bathHousekeeperId,
+              bedsCompletedAt,
+              restCompletedAt,
+              bathCompletedAt,
+            },
+            taskRole
+          )}
         </p>
       )}
       {showStart && !deskCanSet && !partDone && (

@@ -73,6 +73,12 @@ async function main() {
       data: { email: "ehk@hotel.com", passwordHash, name: "Lisa Executive HK", role: UserRole.EXECUTIVE_HOUSEKEEPER, hotelId: hotel.id },
     }),
     prisma.user.create({
+      data: { email: "headhk@hotel.com", passwordHash, name: "Helen Head HK", role: UserRole.HEAD_HOUSEKEEPER, hotelId: hotel.id },
+    }),
+    prisma.user.create({
+      data: { email: "hkmanager@hotel.com", passwordHash, name: "Hank HK Manager", role: UserRole.HOUSEKEEPING_MANAGER, hotelId: hotel.id },
+    }),
+    prisma.user.create({
       data: { email: "housekeeper@hotel.com", passwordHash, name: "Maria Housekeeper", role: UserRole.HOUSEKEEPER, hotelId: hotel.id },
     }),
     prisma.user.create({

@@ -12,6 +12,8 @@ const DEMO_ACCOUNTS = [
   { role: "General Manager", email: "gm@hotel.com" },
   { role: "Front Desk", email: "frontdesk@hotel.com" },
   { role: "Executive Housekeeper", email: "ehk@hotel.com" },
+  { role: "Head Housekeeper", email: "headhk@hotel.com" },
+  { role: "Housekeeping Manager", email: "hkmanager@hotel.com" },
   { role: "Housekeeper", email: "housekeeper@hotel.com" },
   { role: "Maintenance", email: "maintenance@hotel.com" },
   { role: "Inspector", email: "inspector@hotel.com" },

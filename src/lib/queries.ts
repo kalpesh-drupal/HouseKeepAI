@@ -147,6 +147,7 @@ export async function getRoomsForUser(hotelId: string, userId: string, role: Use
     housekeeper: { select: { id: true, name: true } },
     bedHousekeeper: { select: { id: true, name: true } },
     restHousekeeper: { select: { id: true, name: true } },
+    bathHousekeeper: { select: { id: true, name: true } },
     inspector: { select: { id: true, name: true } },
     checklistItems: { orderBy: { sortOrder: "asc" as const } },
     guestRequests: { where: { status: { not: "COMPLETED" as const } } },
@@ -161,6 +162,7 @@ export async function getRoomsForUser(hotelId: string, userId: string, role: Use
           { housekeeperId: userId },
           { bedHousekeeperId: userId },
           { restHousekeeperId: userId },
+          { bathHousekeeperId: userId },
         ],
       },
       include: baseInclude,
@@ -182,6 +184,7 @@ export async function getRoomById(roomId: string, hotelId: string) {
       housekeeper: { select: { id: true, name: true, email: true } },
       bedHousekeeper: { select: { id: true, name: true } },
       restHousekeeper: { select: { id: true, name: true } },
+      bathHousekeeper: { select: { id: true, name: true } },
       inspector: { select: { id: true, name: true, email: true } },
       checklistItems: { orderBy: { sortOrder: "asc" } },
       inspections: {
@@ -364,6 +367,16 @@ export async function getGuestRequests(hotelId: string) {
 
 const FINISHED_OUTCOMES = [CleaningOutcome.CLEAN, CleaningOutcome.READY_TO_INSPECT] as const;
 
+function formatPartDuration(
+  sessions: Array<{ taskRole: string; durationSeconds: number | null }>,
+  taskRole: string
+) {
+  const seconds = sessions
+    .filter((session) => session.taskRole === taskRole)
+    .reduce((sum, session) => sum + (session.durationSeconds ?? 0), 0);
+  return seconds ? formatDuration(seconds) : "—";
+}
+
 async function averageCleaningMinutes(hotelId: string) {
   const hotel = await prisma.hotel.findUnique({
     where: { id: hotelId },
@@ -375,6 +388,7 @@ async function averageCleaningMinutes(hotelId: string) {
       businessDate: businessDate(new Date(), hotel?.timezone),
       outcome: { in: [...FINISHED_OUTCOMES] },
       durationSeconds: { not: null },
+      taskRole: { in: ["SOLO", "TOTAL"] },
     },
     select: { durationSeconds: true },
   });
@@ -528,6 +542,10 @@ export async function getRoomCleanHistory(
         finishedLabel: string;
         outcomeLabel: string;
         durationLabel: string;
+        bedsDurationLabel: string;
+        restDurationLabel: string;
+        bathDurationLabel: string;
+        totalDurationLabel: string;
       }[],
     };
   }
@@ -589,7 +607,7 @@ export async function getRoomCleanHistory(
   for (const session of finished) {
     const date = businessDateKey(session.businessDate);
     const solo = session.taskRole === "SOLO";
-    const key = solo ? `${date}:${session.id}` : date;
+    const key = solo ? `${date}:${session.id}` : `${date}:team`;
     const list = grouped.get(key) ?? [];
     list.push(session);
     grouped.set(key, list);
@@ -597,14 +615,21 @@ export async function getRoomCleanHistory(
 
   const rows = [...grouped.values()]
     .map((group) => {
-      const first = group[0];
+      const partSessions = group.filter((session) => session.taskRole !== "TOTAL");
+      const first = partSessions[0] ?? group[0];
       const date = businessDateKey(first.businessDate);
       const snapshot = snapshotByDay.get(date);
       const liveFallback = date === openKey;
-      const names = group
+      const names = (partSessions.length ? partSessions : group)
         .map((session) => {
           const role =
-            session.taskRole === "BEDS" ? " (beds)" : session.taskRole === "REST" ? " (rest)" : "";
+            session.taskRole === "BEDS"
+              ? " (beds)"
+              : session.taskRole === "REST"
+                ? " (rest)"
+                : session.taskRole === "BATH"
+                  ? " (bath)"
+                  : "";
           return `${session.housekeeperName || "Unassigned"}${role}`;
         })
         .filter((name, index, list) => list.indexOf(name) === index);
@@ -617,7 +642,13 @@ export async function getRoomCleanHistory(
         if (!latest || session.finishedAt > latest) return session.finishedAt;
         return latest;
       }, null);
-      const durationSeconds = group.reduce((sum, session) => sum + (session.durationSeconds ?? 0), 0);
+      const totalSession = group.find((session) => session.taskRole === "TOTAL");
+      const durationSeconds =
+        totalSession?.durationSeconds ??
+        (partSessions.length ? partSessions : group).reduce(
+          (sum, session) => sum + (session.durationSeconds ?? 0),
+          0
+        );
       const outcome = group.some((session) => session.outcome === CleaningOutcome.READY_TO_INSPECT)
         ? CleaningOutcome.READY_TO_INSPECT
         : CleaningOutcome.CLEAN;
@@ -640,6 +671,10 @@ export async function getRoomCleanHistory(
         finishedLabel: formatHotelTime(finishedAt, zone),
         outcomeLabel: outcome === CleaningOutcome.READY_TO_INSPECT ? "Ready to inspect" : "Marked clean",
         durationLabel: durationSeconds ? formatDuration(durationSeconds) : "—",
+        bedsDurationLabel: formatPartDuration(group, "BEDS"),
+        restDurationLabel: formatPartDuration(group, "REST"),
+        bathDurationLabel: formatPartDuration(group, "BATH"),
+        totalDurationLabel: durationSeconds ? formatDuration(durationSeconds) : "—",
       };
     })
     .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
@@ -794,12 +829,15 @@ export async function getReportData(
     }
     const key = `${businessDateKey(session.businessDate)}:${session.roomNumber}`;
     const finishedAt = session.finishedAt?.getTime() ?? session.startedAt.getTime();
+    if (session.taskRole === "TOTAL") continue;
     const roleTag =
       session.taskRole === "BEDS"
         ? "beds"
         : session.taskRole === "REST"
           ? "rest"
-          : null;
+          : session.taskRole === "BATH"
+            ? "bath"
+            : null;
     const name = session.housekeeperName
       ? roleTag
         ? `${session.housekeeperName} (${roleTag})`
@@ -1018,6 +1056,7 @@ export async function getReportData(
     ensureEmployee(employee.id, employee.name);
   }
   for (const session of [...sessions, ...publicSessions]) {
+    if ("taskRole" in session && session.taskRole === "TOTAL") continue;
     if (employeeId && session.housekeeperId !== employeeId) continue;
     const row = ensureEmployee(session.housekeeperId || "unassigned", session.housekeeperName || "Unassigned");
     if (session.outcome === CleaningOutcome.UNFINISHED) row.unfinished += 1;
@@ -1031,13 +1070,29 @@ export async function getReportData(
     }
   }
 
-  const finished = [...sessions, ...publicSessions].filter(
+  const finishedParts = sessions.filter(
+    (session) =>
+      session.taskRole !== "TOTAL" &&
+      (!employeeId || session.housekeeperId === employeeId) &&
+      session.outcome &&
+      FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
+      session.durationSeconds != null
+  );
+  const finishedTotals = sessions.filter(
+    (session) =>
+      (session.taskRole === "SOLO" || session.taskRole === "TOTAL") &&
+      session.outcome &&
+      FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
+      session.durationSeconds != null
+  );
+  const finishedPublic = publicSessions.filter(
     (session) =>
       (!employeeId || session.housekeeperId === employeeId) &&
       session.outcome &&
       FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
       session.durationSeconds != null
   );
+  const finished = employeeId ? [...finishedParts, ...finishedPublic] : [...finishedTotals, ...finishedPublic];
   const totalSeconds = finished.reduce((sum, session) => sum + (session.durationSeconds ?? 0), 0);
   const scored = inspections.filter((inspection) => inspection.score != null);
 
@@ -1053,6 +1108,8 @@ export async function getReportData(
   const taskRoleSuffix = (role: string | null | undefined) => {
     if (role === "BEDS") return " · Beds";
     if (role === "REST") return " · Rest";
+    if (role === "BATH") return " · Bath";
+    if (role === "TOTAL") return " · Room total";
     return "";
   };
 
@@ -1063,6 +1120,7 @@ export async function getReportData(
   const cleaningTimingRows = [
     ...sessions.map((session) => ({
       kind: "room" as const,
+      taskRole: session.taskRole,
       label: session.roomNumber,
       date: businessDateKey(session.businessDate),
       housekeeperId: session.housekeeperId,
@@ -1090,6 +1148,7 @@ export async function getReportData(
     })),
     ...publicSessions.map((session) => ({
       kind: "public" as const,
+      taskRole: "SOLO" as const,
       label: session.name,
       date: businessDateKey(session.businessDate),
       housekeeperId: session.housekeeperId,
@@ -1109,6 +1168,7 @@ export async function getReportData(
   ]
     .filter((row) => !employeeId || row.housekeeperId === employeeId)
     .filter((row) => row.outcome !== CleaningOutcome.RESTARTED)
+    .filter((row) => row.taskRole !== "TOTAL" || !employeeId)
     .sort((a, b) => {
       const byName = a.housekeeperName.localeCompare(b.housekeeperName);
       if (byName) return byName;

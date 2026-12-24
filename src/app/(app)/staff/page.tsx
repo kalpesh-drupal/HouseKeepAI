@@ -4,7 +4,13 @@ import { prisma } from "@/lib/prisma";
 import { UsersAdminPanel } from "@/components/users-admin-panel";
 
 export default async function StaffPage() {
-  const session = await requireAuth([UserRole.OWNER, UserRole.GENERAL_MANAGER]);
+  const session = await requireAuth([
+    UserRole.OWNER,
+    UserRole.GENERAL_MANAGER,
+    UserRole.EXECUTIVE_HOUSEKEEPER,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
+  ]);
   const [users, resetRequests] = await Promise.all([
     prisma.user.findMany({
       where: { hotelId: session.user.hotelId },
@@ -23,7 +29,7 @@ export default async function StaffPage() {
       <div>
         <h1 className="text-3xl font-bold">Add Staff</h1>
         <p className="text-muted-foreground">
-          Create a login for a housekeeper or other employee, then tell them the email and temporary password. You can also import or export the staff list.
+          Create a login for a housekeeper or other employee, then tell them the email and temporary password. You can also import a staff list with first name, last name, and email.
         </p>
       </div>
       <UsersAdminPanel users={users} resetRequests={resetRequests.map((request) => request.user)} />

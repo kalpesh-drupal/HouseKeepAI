@@ -23,10 +23,11 @@ import {
   Home,
   DoorOpen,
 } from "lucide-react";
-import { ROLE_LABELS, canAssignHousekeepers } from "@/lib/utils";
+import { ROLE_LABELS, canAccessNav, canAssignHousekeepers, CLEANING_STAFF_ROLES, cleaningStaffLabel } from "@/lib/utils";
 import { formatFlashCollectedAt } from "@/lib/pms/flash-stats";
 import { activePortalProvider } from "@/lib/pms/active-provider";
 import { pmsChartName, pmsFilterLabel, pmsPortalName, type PortalPms } from "@/lib/pms/pms-labels";
+import { HkUploadForm } from "@/components/hk-upload-form";
 import Link from "next/link";
 import { UserRole } from "@prisma/client";
 
@@ -37,13 +38,19 @@ function flashValue(value: number | null | undefined, suffix = "") {
 
 export default async function DashboardPage() {
   const session = await requireAuth();
-  const [stats, ai, portal, hotel] = await Promise.all([
+  const [stats, ai, portal, hotel, roomCount, housekeepers] = await Promise.all([
     getDashboardStats(session.user.hotelId),
     buildAiInsights(session.user.hotelId),
     activePortalProvider(session.user.hotelId),
     prisma.hotel.findUnique({
       where: { id: session.user.hotelId },
-      select: { timezone: true },
+      select: { timezone: true, reportPms: true },
+    }),
+    prisma.room.count({ where: { hotelId: session.user.hotelId } }),
+    prisma.user.findMany({
+      where: { hotelId: session.user.hotelId, role: { in: CLEANING_STAFF_ROLES }, active: true },
+      select: { id: true, name: true, email: true, role: true },
+      orderBy: [{ role: "asc" }, { name: "asc" }],
     }),
   ]);
 
@@ -52,9 +59,16 @@ export default async function DashboardPage() {
       UserRole.OWNER,
       UserRole.GENERAL_MANAGER,
       UserRole.EXECUTIVE_HOUSEKEEPER,
-      UserRole.FRONT_DESK,
+      UserRole.HEAD_HOUSEKEEPER,
+      UserRole.HOUSEKEEPING_MANAGER,
     ] as UserRole[]
   ).includes(session.user.role);
+  const canOpenPms = canAccessNav(session.user.role, [UserRole.OWNER, UserRole.GENERAL_MANAGER], "/pms");
+  const canOpenAi = canAccessNav(
+    session.user.role,
+    [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER],
+    "/ai",
+  );
   const canAssign = canAssignHousekeepers(session.user.role);
   const flash = stats.pmsFlash;
   const flashAt = formatFlashCollectedAt(
@@ -79,12 +93,23 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold">Dashboard</h1>
-        <p className="text-muted-foreground">
-          Welcome back, {session.user.name} · {ROLE_LABELS[session.user.role]}
-          {portalName ? ` · ${portalName} words` : ""}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold">Dashboard</h1>
+          <p className="text-muted-foreground">
+            Welcome back, {session.user.name} · {ROLE_LABELS[session.user.role]}
+            {portalName ? ` · ${portalName} words` : ""}
+          </p>
+        </div>
+        {canImport && (
+          <a
+            href="#upload-hk-report"
+            className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-800"
+          >
+            <Upload className="h-4 w-4" />
+            Upload housekeeping report
+          </a>
+        )}
       </div>
 
       {flash && (
@@ -97,10 +122,14 @@ export default async function DashboardPage() {
                   ? "Front Office → Housekeeping → Room Status"
                   : "Home page flash stats"}
                 {flashAt ? ` · collected ${flashAt}` : ""}
-                {" · "}
-                <Link href="/pms" className="underline underline-offset-2 hover:text-foreground">
-                  Collect again
-                </Link>
+                {canOpenPms ? (
+                  <>
+                    {" · "}
+                    <Link href="/pms" className="underline underline-offset-2 hover:text-foreground">
+                      Collect again
+                    </Link>
+                  </>
+                ) : null}
               </p>
             </div>
           </div>
@@ -201,26 +230,56 @@ export default async function DashboardPage() {
       )}
 
       {canImport && (
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+        <section id="upload-hk-report" className="space-y-4 rounded-2xl border border-blue-200 bg-blue-50 p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="mb-1 flex items-center gap-2 font-semibold text-emerald-950">
+              <div className="mb-1 flex items-center gap-2 font-semibold text-blue-950">
                 <Upload className="h-5 w-5" />
-                Build or update rooms from HK report
+                Upload housekeeping report
               </div>
-              <p className="text-sm text-emerald-900">
-                First time: build the property room list from Room + Room Type. Daily: update Dirty/Clean without
-                adding extra rooms.
+              <p className="text-sm text-blue-900">
+                Choose today’s PMS report to update room status for housekeeping — Dirty, Clean, occupied, stayover,
+                departing, and out of order. Existing rooms stay; unknown room numbers are skipped.
               </p>
             </div>
-            <Link
-              href="/upload?mode=build"
-              className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
-            >
-              Open report import
-            </Link>
+            <div className="flex flex-wrap gap-2">
+              {roomCount === 0 ? (
+                <Link
+                  href="/upload?mode=build"
+                  className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+                >
+                  Build rooms first
+                </Link>
+              ) : null}
+              <Link
+                href="/upload?mode=update"
+                className="rounded-xl border border-blue-300 bg-white px-4 py-2 text-sm font-medium text-blue-950 hover:bg-blue-100"
+              >
+                Full import page
+              </Link>
+            </div>
           </div>
-        </div>
+          {roomCount === 0 ? (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              This property has no rooms yet. Build the room list from a housekeeping report first, then come back here
+              to update daily statuses.
+            </p>
+          ) : (
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <HkUploadForm
+                compact
+                initialMode="update"
+                roomCount={roomCount}
+                currentPms={hotel?.reportPms}
+                housekeepers={housekeepers.map((hk) => ({
+                  id: hk.id,
+                  email: hk.email,
+                  name: cleaningStaffLabel(hk.name, hk.role),
+                }))}
+              />
+            </div>
+          )}
+        </section>
       )}
 
       {canAssign && (
@@ -257,9 +316,11 @@ export default async function DashboardPage() {
               ))}
             </ul>
           </div>
-          <Link href="/ai" className="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">
-            Open AI Assistant
-          </Link>
+          {canOpenAi ? (
+            <Link href="/ai" className="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">
+              Open AI Assistant
+            </Link>
+          ) : null}
         </div>
       </div>
 

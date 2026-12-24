@@ -5,7 +5,13 @@ import { PmsPanel } from "@/components/pms-panel";
 import Link from "next/link";
 
 export default async function PmsPage() {
-  const session = await requireAuth([UserRole.OWNER, UserRole.GENERAL_MANAGER]);
+  const session = await requireAuth([
+    UserRole.OWNER,
+    UserRole.GENERAL_MANAGER,
+    UserRole.EXECUTIVE_HOUSEKEEPER,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
+  ]);
 
   let connections = await prisma.pmsConnection.findMany({
     where: { hotelId: session.user.hotelId },

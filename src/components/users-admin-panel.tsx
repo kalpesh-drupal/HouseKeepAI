@@ -205,7 +205,7 @@ export function UsersAdminPanel({
         </button>
       </div>
       <p className="text-sm text-muted-foreground">
-        Export downloads name, email, role, and status. Import creates new logins and updates matching emails at this hotel. Leave Password blank to keep the current password, or to use password123 for a new login.
+        Import uses First Name, Last Name, and Email. New logins get the temporary password password123. After they sign in, they can create a new password or keep the default.
       </p>
       {message && <p className="text-sm text-muted-foreground">{message}</p>}
       {importErrors.length > 0 && (

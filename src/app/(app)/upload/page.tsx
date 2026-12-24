@@ -14,7 +14,8 @@ export default async function UploadPage({
     UserRole.OWNER,
     UserRole.GENERAL_MANAGER,
     UserRole.EXECUTIVE_HOUSEKEEPER,
-    UserRole.FRONT_DESK,
+    UserRole.HEAD_HOUSEKEEPER,
+    UserRole.HOUSEKEEPING_MANAGER,
   ]);
   const params = await searchParams;
   const initialMode = params.mode === "build" ? "build" : params.mode === "update" ? "update" : undefined;

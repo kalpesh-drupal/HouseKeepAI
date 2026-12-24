@@ -8,6 +8,7 @@ declare module "next-auth" {
       role: UserRole;
       hotelId: string;
       hotelName: string;
+      mustChangePassword: boolean;
     } & DefaultSession["user"];
   }
 
@@ -15,6 +16,7 @@ declare module "next-auth" {
     role: UserRole;
     hotelId: string;
     hotelName: string;
+    mustChangePassword?: boolean;
   }
 }
 
@@ -24,5 +26,6 @@ declare module "next-auth/jwt" {
     role: UserRole;
     hotelId: string;
     hotelName: string;
+    mustChangePassword: boolean;
   }
 }

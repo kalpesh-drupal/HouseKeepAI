@@ -32,7 +32,7 @@ import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignmen
 import { wasCleanedOnOpenBusinessDay } from "@/lib/pms/clean-hold";
 import { rollHotelDay } from "@/lib/day-roll";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
-import { getHotelCleaningStyle, taskRoleForUser } from "@/lib/cleaning-style";
+import { getHotelCleaningStyle, isTeamPartRole, taskRoleForUser } from "@/lib/cleaning-style";
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
@@ -191,18 +191,31 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           status: RoomStatus.CLEANING,
           cleaningStatus: CleaningStatus.IN_PROGRESS,
           manualLock: true,
-          cleaningStartedAt: begun.startedAt,
+          cleaningStartedAt:
+            room.cleaningStartedAt && room.status === RoomStatus.CLEANING
+              ? room.cleaningStartedAt
+              : begun.startedAt,
           housekeeperId: nextHousekeeperId,
           ...(begun.resumed
             ? {}
             : role === CleaningTaskRole.BEDS
-              ? { bedsCompletedAt: null }
+              ? { bedsCompletedAt: null, bedsDurationSeconds: null }
               : role === CleaningTaskRole.REST
-                ? { restCompletedAt: null }
-                : { bedsCompletedAt: null, restCompletedAt: null }),
+                ? { restCompletedAt: null, restDurationSeconds: null }
+                : role === CleaningTaskRole.BATH
+                  ? { bathCompletedAt: null, bathDurationSeconds: null }
+                  : {
+                      bedsCompletedAt: null,
+                      restCompletedAt: null,
+                      bathCompletedAt: null,
+                      bedsDurationSeconds: null,
+                      restDurationSeconds: null,
+                      bathDurationSeconds: null,
+                      totalCleanDurationSeconds: null,
+                    }),
         },
       });
-      if (!begun.resumed) await resetRoomChecklist(id);
+      if (!begun.resumed && room.status !== RoomStatus.CLEANING) await resetRoomChecklist(id);
       break;
     }
 
@@ -226,16 +239,29 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const actorRole = taskRoleForUser(room, session.user.id, style);
 
       // Team member finishing their part (not desk override / not inspection approval).
-      if (teamFlow && !awaiting && !deskCanSet && actorRole && actorRole !== CleaningTaskRole.SOLO) {
+      if (teamFlow && !awaiting && !deskCanSet && actorRole && isTeamPartRole(actorRole)) {
         if (actorRole === CleaningTaskRole.BEDS && room.bedsCompletedAt) {
           return NextResponse.json({ error: "Beds already marked done for this room" }, { status: 400 });
         }
         if (actorRole === CleaningTaskRole.REST && room.restCompletedAt) {
           return NextResponse.json({ error: "Rest of room already marked done" }, { status: 400 });
         }
+        if (actorRole === CleaningTaskRole.BATH && room.bathCompletedAt) {
+          return NextResponse.json({ error: "Bathroom already marked done" }, { status: 400 });
+        }
         if (!canFinishCleaning(room.status, room.cleaningStatus) && room.status !== RoomStatus.CLEANING) {
           return NextResponse.json(
             { error: "Please click Start cleaning first, then finish your part." },
+            { status: 400 }
+          );
+        }
+        const ownOpen = await prisma.cleaningSession.findFirst({
+          where: { roomId: room.id, finishedAt: null, taskRole: actorRole },
+          select: { id: true },
+        });
+        if (!ownOpen) {
+          return NextResponse.json(
+            { error: "Please click Start first, then finish your part." },
             { status: 400 }
           );
         }
@@ -360,7 +386,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         return NextResponse.json({ error: "This room cannot be sent for inspection right now" }, { status: 400 });
       }
       const actorRole = taskRoleForUser(room, session.user.id, style);
-      if (roomUsesTeamFlow(style, room) && actorRole && actorRole !== CleaningTaskRole.SOLO) {
+      if (roomUsesTeamFlow(style, room) && actorRole && isTeamPartRole(actorRole)) {
+        const ownOpen = await prisma.cleaningSession.findFirst({
+          where: { roomId: room.id, finishedAt: null, taskRole: actorRole },
+          select: { id: true },
+        });
+        if (!ownOpen) {
+          return NextResponse.json(
+            { error: "Please click Start first, then finish your part." },
+            { status: 400 }
+          );
+        }
         await completeTeamTask({
           room,
           actorId: session.user.id,
@@ -542,8 +578,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           housekeeperId: nextId,
           bedHousekeeperId: null,
           restHousekeeperId: null,
+          bathHousekeeperId: null,
           bedsCompletedAt: null,
           restCompletedAt: null,
+          bathCompletedAt: null,
+          bedsDurationSeconds: null,
+          restDurationSeconds: null,
+          bathDurationSeconds: null,
+          totalCleanDurationSeconds: null,
         },
         include: { housekeeper: { select: { id: true, name: true } } },
       });

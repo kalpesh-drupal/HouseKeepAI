@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
 
   await prisma.user.update({
     where: { id: user.id },
-    data: { passwordHash: await bcrypt.hash(next, 10) },
+    data: { passwordHash: await bcrypt.hash(next, 10), mustChangePassword: false },
   });
 
   return NextResponse.json({ success: true });

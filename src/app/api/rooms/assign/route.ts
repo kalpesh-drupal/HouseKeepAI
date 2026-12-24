@@ -45,8 +45,14 @@ export async function POST(req: NextRequest) {
           housekeeperId: null,
           bedHousekeeperId: null,
           restHousekeeperId: null,
+          bathHousekeeperId: null,
           bedsCompletedAt: null,
           restCompletedAt: null,
+          bathCompletedAt: null,
+          bedsDurationSeconds: null,
+          restDurationSeconds: null,
+          bathDurationSeconds: null,
+          totalCleanDurationSeconds: null,
         },
       });
       await recordRoomAssignments({
@@ -66,6 +72,10 @@ export async function POST(req: NextRequest) {
         body.restHousekeeperId == null || body.restHousekeeperId === ""
           ? null
           : String(body.restHousekeeperId);
+      const bathHousekeeperId =
+        body.bathHousekeeperId == null || body.bathHousekeeperId === ""
+          ? null
+          : String(body.bathHousekeeperId);
 
       if (!bedHousekeeperId || !restHousekeeperId) {
         return NextResponse.json(
@@ -73,16 +83,18 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (bedHousekeeperId === restHousekeeperId) {
+      const teamIds = [bedHousekeeperId, restHousekeeperId, bathHousekeeperId].filter(Boolean);
+      if (new Set(teamIds).size !== teamIds.length) {
         return NextResponse.json(
-          { error: "Beds and rest of room should be two different people" },
+          { error: "Each team part should be a different person" },
           { status: 400 }
         );
       }
 
-      const [beds, rest] = await Promise.all([
+      const [beds, rest, bath] = await Promise.all([
         assertCleaningStaff(session.user.hotelId, bedHousekeeperId),
         assertCleaningStaff(session.user.hotelId, restHousekeeperId),
+        assertCleaningStaff(session.user.hotelId, bathHousekeeperId),
       ]);
 
       const rooms = await loadAssignmentRooms(session.user.hotelId, roomIds);
@@ -91,10 +103,16 @@ export async function POST(req: NextRequest) {
         data: {
           bedHousekeeperId,
           restHousekeeperId,
+          bathHousekeeperId,
           // Keep primary housekeeper as rest-of-room for legacy displays / AI load.
           housekeeperId: restHousekeeperId,
           bedsCompletedAt: null,
           restCompletedAt: null,
+          bathCompletedAt: null,
+          bedsDurationSeconds: null,
+          restDurationSeconds: null,
+          bathDurationSeconds: null,
+          totalCleanDurationSeconds: null,
         },
       });
       await recordRoomAssignments({
@@ -107,6 +125,8 @@ export async function POST(req: NextRequest) {
           bedHousekeeperName: beds?.name ?? null,
           restHousekeeperId,
           restHousekeeperName: rest?.name ?? null,
+          bathHousekeeperId,
+          bathHousekeeperName: bath?.name ?? null,
         },
       });
 
@@ -118,6 +138,8 @@ export async function POST(req: NextRequest) {
         bedHousekeeperName: beds?.name ?? null,
         restHousekeeperId,
         restHousekeeperName: rest?.name ?? null,
+        bathHousekeeperId,
+        bathHousekeeperName: bath?.name ?? null,
       });
     }
 
@@ -132,8 +154,14 @@ export async function POST(req: NextRequest) {
         housekeeperId,
         bedHousekeeperId: null,
         restHousekeeperId: null,
+        bathHousekeeperId: null,
         bedsCompletedAt: null,
         restCompletedAt: null,
+        bathCompletedAt: null,
+        bedsDurationSeconds: null,
+        restDurationSeconds: null,
+        bathDurationSeconds: null,
+        totalCleanDurationSeconds: null,
       },
     });
     await recordRoomAssignments({
