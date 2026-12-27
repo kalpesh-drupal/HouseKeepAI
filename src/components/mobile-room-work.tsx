@@ -9,6 +9,7 @@ import { useI18n } from "@/lib/i18n/context";
 import { cn } from "@/lib/utils";
 import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
 import { finishLabelForTask, isTeamPartRole, myPartCompleted, startLabelForTask, waitingOnTeamLabel } from "@/lib/cleaning-style";
+import { DndRoomAction } from "@/components/dnd-room-action";
 import { MobileLostFoundForm } from "@/components/mobile-lost-found-form";
 import { MobileIssueForm } from "@/components/mobile-issue-form";
 
@@ -40,6 +41,8 @@ export function MobileRoomWork({
   bedHousekeeperId = null,
   restHousekeeperId = null,
   bathHousekeeperId = null,
+  guestStatus = null,
+  doNotDisturb = false,
   initialPanel = null,
 }: {
   roomId: string;
@@ -56,6 +59,8 @@ export function MobileRoomWork({
   bedHousekeeperId?: string | null;
   restHousekeeperId?: string | null;
   bathHousekeeperId?: string | null;
+  guestStatus?: string | null;
+  doNotDisturb?: boolean;
   initialPanel?: Panel;
 }) {
   const router = useRouter();
@@ -243,6 +248,7 @@ export function MobileRoomWork({
 
   return (
     <div className="space-y-3">
+      <DndRoomAction roomId={roomId} guestStatus={guestStatus} doNotDisturb={doNotDisturb} />
       <div className="grid grid-cols-2 gap-2">
         {partDone && (
           <p className="col-span-2 text-sm text-muted-foreground">
@@ -259,7 +265,7 @@ export function MobileRoomWork({
             )}
           </p>
         )}
-        {showStart && (
+        {showStart && !doNotDisturb && (
           <>
             <button
               type="button"
@@ -278,7 +284,7 @@ export function MobileRoomWork({
             </p>
           </>
         )}
-        {showOutcome && (
+        {showOutcome && !doNotDisturb && (
           <button
             type="button"
             onClick={() => act(finishAction)}

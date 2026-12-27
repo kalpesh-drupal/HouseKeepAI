@@ -1,7 +1,7 @@
 import { requireAuth } from "@/lib/session";
 import { getLatestRoomDeskNotes, getRoomsForUser } from "@/lib/queries";
 import Link from "next/link";
-import { guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
+import { guestStayLabel, isCleaningStaff, ROOM_STATUS_CONFIG } from "@/lib/utils";
 import { MobileRoomActions } from "@/components/mobile-room-actions";
 import { CleaningTimer } from "@/components/cleaning-timer";
 import { RoomCacheHydrator } from "@/components/room-cache-hydrator";
@@ -11,6 +11,8 @@ import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNotes } from "@/components/room-desk-notes";
 import { RoomDeskNoteFeed } from "@/components/room-desk-note-feed";
 import { PublicAreaWork } from "@/components/public-area-work";
+import { CartFillWork } from "@/components/cart-fill-work";
+import { getCartFillBoard } from "@/lib/cart-fill";
 import { listPublicAreas } from "@/lib/public-areas";
 import { isDirtyForHousekeeping, isOnInspectionList } from "@/lib/mobile-routes";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
@@ -19,7 +21,7 @@ import { getHotelCleaningStyle, isAssignedToRoom, taskRoleForUser } from "@/lib/
 export default async function MobileHousekeepingPage() {
   const session = await requireAuth();
   const role = session.user.role;
-  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle] =
+  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle, cartFill] =
     await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, role),
     activePortalProvider(session.user.hotelId),
@@ -27,6 +29,7 @@ export default async function MobileHousekeepingPage() {
     listPublicAreas(session.user.hotelId),
     getHotelCleaningWorkflow(session.user.hotelId),
     getHotelCleaningStyle(session.user.hotelId),
+    getCartFillBoard(session.user.hotelId, session.user.id),
   ]);
   const rooms = loadedRooms.filter((room) => {
     if (isOnInspectionList(room.status, room.cleaningStatus)) return false;
@@ -36,6 +39,10 @@ export default async function MobileHousekeepingPage() {
     }
     return true;
   });
+  const hasAssignedRooms =
+    role === "HOUSEKEEPER" || role === "INSPECTOR"
+      ? loadedRooms.length > 0
+      : loadedRooms.some((room) => isAssignedToRoom(room, session.user.id));
   const myPublicAreas =
     role === "HOUSEKEEPER" || role === "INSPECTOR"
       ? publicAreas.filter((area) => area.housekeeperId === session.user.id)
@@ -88,6 +95,14 @@ export default async function MobileHousekeepingPage() {
         <p className="text-sm text-muted-foreground">{summary}</p>
       </div>
 
+      {hasAssignedRooms && isCleaningStaff(role) && (
+        <CartFillWork
+          startedAt={cartFill.startedAt}
+          finishedCount={cartFill.finishedCount}
+          lastDurationSeconds={cartFill.lastDurationSeconds}
+        />
+      )}
+
       <RoomDeskNoteFeed notes={visibleNotes} poll />
 
       <PublicAreaWork
@@ -132,6 +147,7 @@ export default async function MobileHousekeepingPage() {
                     departureDate={room.departureDate}
                     notes={room.frontDeskNotes}
                     doNotDisturb={room.doNotDisturb}
+                    showDnd={false}
                   />
                 </div>
                 <span className={`rounded-full px-2 py-1 text-xs ${cfg.bg} ${cfg.text}`}>
@@ -174,6 +190,8 @@ export default async function MobileHousekeepingPage() {
                 bedHousekeeperId={room.bedHousekeeperId}
                 restHousekeeperId={room.restHousekeeperId}
                 bathHousekeeperId={room.bathHousekeeperId}
+                guestStatus={room.guestStatus}
+                doNotDisturb={room.doNotDisturb}
               />
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Link

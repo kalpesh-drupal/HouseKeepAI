@@ -79,6 +79,16 @@ export default async function ReportsPage({
     return `/reports?${search.toString()}`;
   };
 
+  const employeeRoomsQuery = (id: string) => {
+    const search = new URLSearchParams({ period: "day", date: data.date, employee: id });
+    return `/reports?${search.toString()}#cleaned-rooms`;
+  };
+
+  const selectedEmployeeName =
+    data.employees.find((employee) => employee.id === data.employeeId)?.name ||
+    data.employeeRows.find((row) => row.id === data.employeeId)?.name ||
+    "";
+
   const roomSearchQuery = (nextPeriod: RoomPeriod) => {
     const search = new URLSearchParams({
       period,
@@ -106,7 +116,7 @@ export default async function ReportsPage({
       Average: row.avgMinutes,
     })),
     ...data.cleaningTimingRows.map((row) => ({
-      Type: row.kind === "public" ? "Public clean" : "Room clean",
+      Type: row.kind === "public" ? "Public clean" : row.kind === "cart" ? "Cart fill" : "Room clean",
       Date: row.date,
       Name: `${row.label} · ${row.housekeeperName}`,
       Detail: `${row.outcomeLabel}${row.assignmentStatusLabel ? ` · ${row.assignmentStatusLabel}` : ""}${row.assignedLabel ? ` · assigned ${row.assignedLabel}` : ""} · start ${row.startedLabel} · finish ${row.finishedLabel}`,
@@ -178,6 +188,7 @@ export default async function ReportsPage({
           <label className="text-sm">
             <span className="mb-1 block text-muted-foreground">Employee</span>
             <select
+              key={data.employeeId || "all"}
               name="employee"
               defaultValue={data.employeeId}
               className="rounded-xl border border-border px-3 py-2"
@@ -316,7 +327,11 @@ export default async function ReportsPage({
       </div>
 
       <div className="rounded-2xl border border-border bg-card p-6">
-        <h2 className="mb-4 font-semibold">Cleaning time by employee</h2>
+        <h2 className="mb-1 font-semibold">Cleaning time by employee</h2>
+        <p className="mb-4 text-sm text-muted-foreground">
+          Each room still records start cleaning through mark clean or ready to inspect.
+          Total time runs from cart fill start to the last room finish that day, then average divides that time by rooms cleaned.
+        </p>
         {data.employeeRows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No housekeepers in this hotel.</p>
         ) : (
@@ -334,7 +349,15 @@ export default async function ReportsPage({
               <tbody>
                 {data.employeeRows.map((row) => (
                   <tr key={row.id} className="border-t border-border">
-                    <td className="py-2 pr-4">{row.name}</td>
+                    <td className="py-2 pr-4">
+                      {row.id !== "unassigned" ? (
+                        <Link href={employeeRoomsQuery(row.id)} className="font-medium text-primary hover:underline">
+                          {row.name}
+                        </Link>
+                      ) : (
+                        row.name
+                      )}
+                    </td>
                     <td className="py-2 pr-4">{row.rooms}</td>
                     <td className="py-2 pr-4">{formatDuration(row.totalSeconds)}</td>
                     <td className="py-2 pr-4">{row.avgMinutes}m</td>
@@ -347,10 +370,62 @@ export default async function ReportsPage({
         )}
       </div>
 
+      {data.employeeId ? (
+        <div id="cleaned-rooms" className="rounded-2xl border border-border bg-card p-6">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="mb-1 font-semibold">
+                Rooms cleaned by {selectedEmployeeName || "this housekeeper"}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Rooms this housekeeper marked clean or ready to inspect on {data.label}.
+              </p>
+            </div>
+            <Link
+              href={`/reports?period=day&date=${data.date}`}
+              className="rounded-xl border border-border px-3 py-2 text-sm font-medium hover:bg-muted"
+            >
+              All employees
+            </Link>
+          </div>
+          {data.cleanedRoomRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No rooms cleaned by this housekeeper on this day.</p>
+          ) : (
+            <div className="max-h-[32rem] overflow-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="sticky top-0 bg-card text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-4 font-medium">Room</th>
+                    <th className="py-2 pr-4 font-medium">When assigned</th>
+                    <th className="py-2 pr-4 font-medium">Started</th>
+                    <th className="py-2 pr-4 font-medium">Finished</th>
+                    <th className="py-2 pr-4 font-medium">Result</th>
+                    <th className="py-2 font-medium">Duration</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.cleanedRoomRows.map((row, index) => (
+                    <tr key={`${row.date}-${row.roomNumber}-${row.startedLabel}-${index}`} className="border-t border-border">
+                      <td className="py-2 pr-4 font-medium">{row.roomNumber}</td>
+                      <td className="py-2 pr-4">{row.assignmentStatusLabel || "—"}</td>
+                      <td className="py-2 pr-4">{row.startedLabel}</td>
+                      <td className="py-2 pr-4">{row.finishedLabel}</td>
+                      <td className="py-2 pr-4">{row.outcomeLabel}</td>
+                      <td className="py-2">{row.durationLabel}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
+
       <div className="rounded-2xl border border-border bg-card p-6">
         <h2 className="mb-1 font-semibold">Cleaning times by housekeeper</h2>
         <p className="mb-4 text-sm text-muted-foreground">
           Start cleaning and finish times (marked clean or ready to inspect) in the hotel timezone.
+          Cart fill start and finish are listed here. Employee total time uses cart fill start through the last room finish.
           Team cleans store beds, rest, and bathroom times separately, plus a room total that adds those times.
           When assigned shows stayover, checked out, or vacant dirty from the time the room was given out.
           If the room was moved or dropped, Assigned to shows the first housekeeper and the new one.
@@ -383,7 +458,7 @@ export default async function ReportsPage({
                   >
                     <td className="py-2 pr-4 font-medium">{row.housekeeperName}</td>
                     <td className="py-2 pr-4">
-                      {row.kind === "public" ? row.label : `Room ${row.label}`}
+                      {row.kind === "public" || row.kind === "cart" ? row.label : `Room ${row.label}`}
                     </td>
                     <td className="py-2 pr-4">{row.assignmentStatusLabel || "—"}</td>
                     <td className="py-2 pr-4">{row.assignedLabel || row.housekeeperName}</td>

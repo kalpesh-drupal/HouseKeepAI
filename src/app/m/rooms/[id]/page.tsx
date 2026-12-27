@@ -78,6 +78,7 @@ export default async function MobileRoomPage({
               departureDate={room.departureDate}
               notes={room.frontDeskNotes}
               doNotDisturb={room.doNotDisturb}
+              showDnd={false}
             />
           </div>
         </div>
@@ -104,6 +105,8 @@ export default async function MobileRoomPage({
         bedHousekeeperId={room.bedHousekeeperId}
         restHousekeeperId={room.restHousekeeperId}
         bathHousekeeperId={room.bathHousekeeperId}
+        guestStatus={room.guestStatus}
+        doNotDisturb={room.doNotDisturb}
         initialPanel={initialPanel}
       />
 

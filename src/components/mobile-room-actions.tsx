@@ -7,6 +7,7 @@ import { offlineAwareFetch } from "@/lib/offline/queue";
 import { useI18n } from "@/lib/i18n/context";
 import { canChooseCleanOutcome, canStartCleaning } from "@/lib/mobile-routes";
 import { finishLabelForTask, isTeamPartRole, myPartCompleted, startLabelForTask, waitingOnTeamLabel } from "@/lib/cleaning-style";
+import { DndRoomAction } from "@/components/dnd-room-action";
 
 export function MobileRoomActions({
   roomId,
@@ -20,6 +21,8 @@ export function MobileRoomActions({
   bedHousekeeperId = null,
   restHousekeeperId = null,
   bathHousekeeperId = null,
+  guestStatus = null,
+  doNotDisturb = false,
 }: {
   roomId: string;
   status: RoomStatus;
@@ -32,6 +35,8 @@ export function MobileRoomActions({
   bedHousekeeperId?: string | null;
   restHousekeeperId?: string | null;
   bathHousekeeperId?: string | null;
+  guestStatus?: string | null;
+  doNotDisturb?: boolean;
 }) {
   const router = useRouter();
   const { t } = useI18n();
@@ -112,10 +117,19 @@ export function MobileRoomActions({
     );
   }
 
-  if (!showStart && !showOutcome) return null;
+  if (doNotDisturb) {
+    return <DndRoomAction roomId={roomId} guestStatus={guestStatus} doNotDisturb={doNotDisturb} />;
+  }
+
+  if (!showStart && !showOutcome) {
+    return <DndRoomAction roomId={roomId} guestStatus={guestStatus} doNotDisturb={doNotDisturb} />;
+  }
 
   return (
     <div className="grid grid-cols-2 gap-2">
+      <div className="col-span-2">
+        <DndRoomAction roomId={roomId} guestStatus={guestStatus} doNotDisturb={doNotDisturb} />
+      </div>
       {error && <p className="col-span-2 text-sm text-red-600">{error}</p>}
       {showStart && (
         <>

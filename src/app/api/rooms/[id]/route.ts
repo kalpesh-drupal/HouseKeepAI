@@ -26,13 +26,13 @@ import {
   sendRoomBackDirty,
 } from "@/lib/room-cleaning";
 import { canChooseCleanOutcome, canFinishCleaning } from "@/lib/mobile-routes";
-import { isStayoverRoom } from "@/lib/stay";
+import { canMarkDoNotDisturb } from "@/lib/stay";
 import { beginCleaningSession } from "@/lib/cleaning-log";
 import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 import { wasCleanedOnOpenBusinessDay } from "@/lib/pms/clean-hold";
 import { rollHotelDay } from "@/lib/day-roll";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
-import { getHotelCleaningStyle, isTeamPartRole, taskRoleForUser } from "@/lib/cleaning-style";
+import { getHotelCleaningStyle, isAssignedToRoom, isTeamPartRole, taskRoleForUser } from "@/lib/cleaning-style";
 
 export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
@@ -97,8 +97,14 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   switch (action) {
     case "toggle_dnd": {
-      if (!isStayoverRoom(room.guestStatus, room.arrivalDate, room.departureDate)) {
-        return NextResponse.json({ error: "DND is only for stayover rooms" }, { status: 400 });
+      if (
+        (session.user.role === UserRole.HOUSEKEEPER || session.user.role === UserRole.INSPECTOR) &&
+        !isAssignedToRoom(room, session.user.id)
+      ) {
+        return NextResponse.json({ error: "This room is not assigned to you" }, { status: 403 });
+      }
+      if (!room.doNotDisturb && !canMarkDoNotDisturb(room.guestStatus)) {
+        return NextResponse.json({ error: "DND is only for rooms with a guest in house" }, { status: 400 });
       }
       const updated = await prisma.room.update({
         where: { id },
@@ -109,6 +115,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     case "start_cleaning": {
       await rollHotelDay(session.user.hotelId);
+      if (room.doNotDisturb) {
+        return NextResponse.json(
+          { error: "This room is DND. Clear DND when the sign is gone, then start cleaning." },
+          { status: 400 }
+        );
+      }
       const style = await getHotelCleaningStyle(session.user.hotelId);
       const taskRole =
         taskRoleForUser(room, session.user.id, style) ??

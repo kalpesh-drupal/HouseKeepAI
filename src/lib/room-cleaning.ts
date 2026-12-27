@@ -14,7 +14,7 @@ import { enqueuePortalMarkCleanWhenReady } from "@/lib/pms/clean-hold";
 import { isTeamAssigned, teamPartsComplete } from "@/lib/cleaning-style";
 import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 
-type RoomWork = {
+export type RoomWork = {
   id: string;
   hotelId: string;
   number: string;
@@ -184,6 +184,20 @@ export async function markRoomClean(room: RoomWork, actorId: string, actorIsStaf
     outcome: "CLEAN",
     taskRole: CleaningTaskRole.SOLO,
   });
+  await finalizeRoomClean(room, actorId, actorIsStaff);
+}
+
+/** Finish a room after its cleaning session was already closed with a typical duration. */
+export async function finalizeForgottenRoom(
+  room: RoomWork,
+  outcome: "CLEAN" | "READY_TO_INSPECT"
+) {
+  const actorId = room.housekeeperId ?? room.id;
+  const actorIsStaff = Boolean(room.housekeeperId);
+  if (outcome === "READY_TO_INSPECT") {
+    await finalizeRoomReadyToInspect(room, actorId, actorIsStaff);
+    return;
+  }
   await finalizeRoomClean(room, actorId, actorIsStaff);
 }
 

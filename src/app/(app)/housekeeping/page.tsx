@@ -15,6 +15,8 @@ import { pmsRoomLabel } from "@/lib/pms/pms-labels";
 import { RoomDeskNotes } from "@/components/room-desk-notes";
 import { PublicAreaAssignment } from "@/components/public-area-assignment";
 import { PublicAreaWork } from "@/components/public-area-work";
+import { CartFillWork } from "@/components/cart-fill-work";
+import { getCartFillBoard } from "@/lib/cart-fill";
 import { listPublicAreas } from "@/lib/public-areas";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 import {
@@ -28,7 +30,7 @@ export default async function HousekeepingPage() {
   const session = await requireAuth();
   const canAssign = canAssignHousekeepers(session.user.role);
   const canInspect = canInspectRooms(session.user.role);
-  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle] =
+  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle, cartFill] =
     await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, session.user.role),
     canAssign
@@ -44,6 +46,7 @@ export default async function HousekeepingPage() {
     listPublicAreas(session.user.hotelId),
     getHotelCleaningWorkflow(session.user.hotelId),
     getHotelCleaningStyle(session.user.hotelId),
+    getCartFillBoard(session.user.hotelId, session.user.id),
   ]);
   const myRooms =
     session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
@@ -136,6 +139,14 @@ export default async function HousekeepingPage() {
         </section>
       )}
 
+      {myRooms.length > 0 && (
+        <CartFillWork
+          startedAt={cartFill.startedAt}
+          finishedCount={cartFill.finishedCount}
+          lastDurationSeconds={cartFill.lastDurationSeconds}
+        />
+      )}
+
       <PublicAreaWork
         areas={myPublicAreas.map((area) => ({
           id: area.id,
@@ -203,6 +214,7 @@ export default async function HousekeepingPage() {
                         departureDate={room.departureDate}
                         notes={room.frontDeskNotes}
                         doNotDisturb={room.doNotDisturb}
+                        showDnd={session.user.role !== "HOUSEKEEPER" && session.user.role !== "INSPECTOR"}
                       />
                     </div>
                     <div className="mt-2 flex gap-4 text-sm text-muted-foreground">
@@ -239,6 +251,8 @@ export default async function HousekeepingPage() {
                     bedHousekeeperId={room.bedHousekeeperId}
                     restHousekeeperId={room.restHousekeeperId}
                     bathHousekeeperId={room.bathHousekeeperId}
+                    guestStatus={room.guestStatus}
+                    doNotDisturb={room.doNotDisturb}
                   />
                   <div className="flex flex-wrap gap-2">
                   <Link href={`/rooms/${room.id}`} className="rounded-xl border border-border px-4 py-2 text-sm font-medium hover:bg-muted">

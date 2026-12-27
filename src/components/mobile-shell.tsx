@@ -7,6 +7,7 @@ import { Sparkles, Wrench, ClipboardCheck, Languages, Search, MessageSquare, Hom
 import { UserRole } from "@prisma/client";
 import { cn } from "@/lib/utils";
 import { LanguageSwitcher } from "@/components/language-switcher";
+import { ForgottenCleanAlert } from "@/components/forgotten-clean-alert";
 import { useI18n } from "@/lib/i18n/context";
 
 export function MobileShell({
@@ -56,7 +57,10 @@ export function MobileShell({
         </div>
       </header>
 
-      <main className="flex-1 overflow-auto p-4 pb-24">{children}</main>
+      <main className="flex-1 overflow-auto p-4 pb-24">
+        <ForgottenCleanAlert />
+        {children}
+      </main>
 
       <nav className="fixed bottom-0 left-0 right-0 z-10 border-t border-border bg-card">
         <div className="mx-auto flex max-w-lg">

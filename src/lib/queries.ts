@@ -714,6 +714,7 @@ export async function getReportData(
     assignmentEvents,
     publicSnapshots,
     publicSessions,
+    cartFillSessions,
     inspections,
     tickets,
     guestRequests,
@@ -760,6 +761,12 @@ export async function getReportData(
         orderBy: [{ businessDate: "asc" }, { name: "asc" }],
       }),
       prisma.publicAreaCleaningSession.findMany({
+        where: {
+          hotelId,
+          businessDate: { gte: from, lt: to },
+        },
+      }),
+      prisma.cartFillSession.findMany({
         where: {
           hotelId,
           businessDate: { gte: from, lt: to },
@@ -1047,7 +1054,13 @@ export async function getReportData(
       if (existing.name === "Unassigned" && name) existing.name = name;
       return existing;
     }
-    const created = { id, name: name || "Unassigned", rooms: 0, totalSeconds: 0, unfinished: 0 };
+    const created = {
+      id,
+      name: name || "Unassigned",
+      rooms: 0,
+      totalSeconds: 0,
+      unfinished: 0,
+    };
     employeeStats.set(id, created);
     return created;
   };
@@ -1055,18 +1068,76 @@ export async function getReportData(
     if (employeeId && employee.id !== employeeId) continue;
     ensureEmployee(employee.id, employee.name);
   }
-  for (const session of [...sessions, ...publicSessions]) {
-    if ("taskRole" in session && session.taskRole === "TOTAL") continue;
+
+  type DayWorkSpan = {
+    housekeeperId: string;
+    housekeeperName: string;
+    cartStart: number | null;
+    firstRoomStart: number | null;
+    lastRoomFinish: number | null;
+    rooms: number;
+  };
+  const daySpans = new Map<string, DayWorkSpan>();
+  const ensureDaySpan = (housekeeperId: string | null, housekeeperName: string | null, day: Date) => {
+    const id = housekeeperId || "unassigned";
+    const key = `${id}:${businessDateKey(day)}`;
+    const existing = daySpans.get(key);
+    if (existing) {
+      if (existing.housekeeperName === "Unassigned" && housekeeperName) {
+        existing.housekeeperName = housekeeperName;
+      }
+      return existing;
+    }
+    const created: DayWorkSpan = {
+      housekeeperId: id,
+      housekeeperName: housekeeperName || "Unassigned",
+      cartStart: null,
+      firstRoomStart: null,
+      lastRoomFinish: null,
+      rooms: 0,
+    };
+    daySpans.set(key, created);
+    return created;
+  };
+
+  for (const session of sessions) {
+    if (session.taskRole === "TOTAL") continue;
     if (employeeId && session.housekeeperId !== employeeId) continue;
     const row = ensureEmployee(session.housekeeperId || "unassigned", session.housekeeperName || "Unassigned");
     if (session.outcome === CleaningOutcome.UNFINISHED) row.unfinished += 1;
+    const span = ensureDaySpan(session.housekeeperId, session.housekeeperName, session.businessDate);
+    const started = session.startedAt.getTime();
+    if (span.firstRoomStart == null || started < span.firstRoomStart) span.firstRoomStart = started;
     if (
       session.outcome &&
       FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
       session.durationSeconds != null
     ) {
       row.rooms += 1;
-      row.totalSeconds += session.durationSeconds;
+      span.rooms += 1;
+      const finished = (session.finishedAt ?? session.startedAt).getTime();
+      if (span.lastRoomFinish == null || finished > span.lastRoomFinish) span.lastRoomFinish = finished;
+    }
+  }
+  for (const session of publicSessions) {
+    if (employeeId && session.housekeeperId !== employeeId) continue;
+    const row = ensureEmployee(session.housekeeperId || "unassigned", session.housekeeperName || "Unassigned");
+    if (session.outcome === CleaningOutcome.UNFINISHED) row.unfinished += 1;
+  }
+  for (const session of cartFillSessions) {
+    if (employeeId && session.housekeeperId !== employeeId) continue;
+    const row = ensureEmployee(session.housekeeperId || "unassigned", session.housekeeperName || "Unassigned");
+    if (session.outcome === CleaningOutcome.UNFINISHED) row.unfinished += 1;
+    const span = ensureDaySpan(session.housekeeperId, session.housekeeperName, session.businessDate);
+    const started = session.startedAt.getTime();
+    if (span.cartStart == null || started < span.cartStart) span.cartStart = started;
+  }
+  for (const span of daySpans.values()) {
+    const row = ensureEmployee(span.housekeeperId, span.housekeeperName);
+    const starts = [span.cartStart, span.firstRoomStart].filter((value): value is number => value != null);
+    const start = starts.length ? Math.min(...starts) : null;
+    if (start != null && span.lastRoomFinish != null && span.lastRoomFinish > start) {
+      row.totalSeconds += Math.round((span.lastRoomFinish - start) / 1000);
     }
   }
 
@@ -1117,6 +1188,42 @@ export async function getReportData(
     roomRecords.map((row) => [`${row.date}:${row.roomNumber}`, row.guestStatus] as const)
   );
 
+  const cleanedRoomRows = sessions
+    .filter(
+      (session) =>
+        session.taskRole !== "TOTAL" &&
+        session.outcome !== CleaningOutcome.RESTARTED &&
+        session.outcome &&
+        FINISHED_OUTCOMES.includes(session.outcome as (typeof FINISHED_OUTCOMES)[number]) &&
+        (!employeeId || session.housekeeperId === employeeId)
+    )
+    .map((session) => ({
+      date: businessDateKey(session.businessDate),
+      roomNumber: session.roomNumber,
+      housekeeperId: session.housekeeperId,
+      housekeeperName: `${session.housekeeperName || "Unassigned"}${taskRoleSuffix(session.taskRole)}`,
+      startedLabel: formatHotelTime(session.startedAt, zone),
+      finishedLabel: formatHotelTime(session.finishedAt, zone),
+      durationLabel: session.durationSeconds != null ? formatDuration(session.durationSeconds) : "—",
+      outcomeLabel: outcomeLabel(session.outcome),
+      assignmentStatusLabel: assignmentStatusLabel(
+        assignmentByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`),
+        session.assignedStatus || session.assignedGuestStatus
+          ? { status: session.assignedStatus, guestStatus: session.assignedGuestStatus }
+          : sessionStartByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`),
+        null,
+        roomGuestByDay.get(`${businessDateKey(session.businessDate)}:${session.roomNumber}`) ?? null
+      ),
+      startedAt: session.startedAt,
+    }))
+    .sort((a, b) => {
+      const byDate = a.date.localeCompare(b.date);
+      if (byDate) return byDate;
+      const byRoom = a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true });
+      if (byRoom) return byRoom;
+      return a.startedAt.getTime() - b.startedAt.getTime();
+    });
+
   const cleaningTimingRows = [
     ...sessions.map((session) => ({
       kind: "room" as const,
@@ -1165,6 +1272,25 @@ export async function getReportData(
       assignedLabel: null as string | null,
       assignmentStatusLabel: null as string | null,
     })),
+    ...cartFillSessions.map((session) => ({
+      kind: "cart" as const,
+      taskRole: "SOLO" as const,
+      label: "Cart fill",
+      date: businessDateKey(session.businessDate),
+      housekeeperId: session.housekeeperId,
+      housekeeperName: session.housekeeperName || "Unassigned",
+      startedAt: session.startedAt,
+      finishedAt: session.finishedAt,
+      startedLabel: formatHotelTime(session.startedAt, zone),
+      finishedLabel: formatHotelTime(session.finishedAt, zone),
+      outcome: session.outcome,
+      outcomeLabel: outcomeLabel(session.outcome),
+      durationSeconds: session.durationSeconds,
+      durationLabel:
+        session.durationSeconds != null ? formatDuration(session.durationSeconds) : "—",
+      assignedLabel: null as string | null,
+      assignmentStatusLabel: null as string | null,
+    })),
   ]
     .filter((row) => !employeeId || row.housekeeperId === employeeId)
     .filter((row) => row.outcome !== CleaningOutcome.RESTARTED)
@@ -1187,6 +1313,7 @@ export async function getReportData(
     roomCount: roomRecords.length,
     roomRows: period === "day" ? roomRecords : [],
     publicAreaRows: period === "day" ? publicAreaRecords : [],
+    cleanedRoomRows: employeeId ? cleanedRoomRows : [],
     cleaningTimingRows,
     employeeRows: [...employeeStats.values()]
       .map((row) => ({

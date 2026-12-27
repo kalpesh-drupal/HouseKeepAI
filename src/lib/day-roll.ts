@@ -1,6 +1,8 @@
-import { CleaningOutcome, PublicAreaStatus, RoomStatus } from "@prisma/client";
+import { CleaningOutcome } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { businessDate, businessDateKey, isBeforeBusinessDate } from "@/lib/business-day";
+import { closeLeftoverOpenSessions, finishForgottenCleansAtDayClose } from "@/lib/forgotten-clean";
+import { finishOpenCartFillsAtDayClose } from "@/lib/cart-fill";
 
 export async function rollHotelDay(hotelId: string, now = new Date()) {
   const hotel = await prisma.hotel.findUnique({
@@ -23,6 +25,10 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
   }
 
   const closing = hotel.businessDate;
+  // Started rooms that were never marked finished stay on this business day.
+  await finishForgottenCleansAtDayClose(hotelId, closing, now);
+  await finishOpenCartFillsAtDayClose(hotelId, closing, now);
+
   const [rooms, publicAreas, finishedRoomSessions, finishedPublicSessions] = await Promise.all([
     prisma.room.findMany({
       where: { hotelId },
@@ -114,40 +120,6 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
     });
   }
 
-  const openSessions = await prisma.cleaningSession.findMany({
-    where: { hotelId, finishedAt: null, businessDate: { lt: current } },
-  });
-  const stillCleaning = new Set(
-    rooms.filter((room) => room.status === RoomStatus.CLEANING).map((room) => room.id)
-  );
-
-  for (const session of openSessions) {
-    const durationSeconds = Math.max(0, Math.round((now.getTime() - session.startedAt.getTime()) / 1000));
-    const closed = await prisma.cleaningSession.updateMany({
-      where: { id: session.id, finishedAt: null },
-      data: { finishedAt: now, durationSeconds, outcome: CleaningOutcome.UNFINISHED },
-    });
-    if (closed.count !== 1 || !stillCleaning.has(session.roomId)) continue;
-    const room = rooms.find((item) => item.id === session.roomId);
-    if (!room) continue;
-    await prisma.cleaningSession.create({
-      data: {
-        hotelId,
-        roomId: room.id,
-        roomNumber: room.number,
-        housekeeperId: session.housekeeperId ?? room.housekeeperId,
-        housekeeperName: session.housekeeperName ?? room.housekeeper?.name ?? null,
-        taskRole: session.taskRole,
-        businessDate: current,
-        startedAt: now,
-      },
-    });
-    await prisma.room.update({
-      where: { id: room.id },
-      data: { cleaningStartedAt: now },
-    });
-  }
-
   for (const area of publicAreas) {
     const cleaner = cleanerByPublicAreaId.get(area.id);
     const housekeeperId = cleaner?.housekeeperId ?? area.housekeeperId;
@@ -176,42 +148,19 @@ export async function rollHotelDay(hotelId: string, now = new Date()) {
     });
   }
 
-  const openPublicSessions = await prisma.publicAreaCleaningSession.findMany({
-    where: { hotelId, finishedAt: null, businessDate: { lt: current } },
-  });
-  const stillCleaningPublic = new Set(
-    publicAreas.filter((area) => area.status === PublicAreaStatus.CLEANING).map((area) => area.id)
-  );
-  for (const session of openPublicSessions) {
-    const durationSeconds = Math.max(0, Math.round((now.getTime() - session.startedAt.getTime()) / 1000));
-    const closed = await prisma.publicAreaCleaningSession.updateMany({
-      where: { id: session.id, finishedAt: null },
-      data: { finishedAt: now, durationSeconds, outcome: CleaningOutcome.UNFINISHED },
-    });
-    if (closed.count !== 1 || !stillCleaningPublic.has(session.publicAreaId)) continue;
-    const area = publicAreas.find((item) => item.id === session.publicAreaId);
-    if (!area) continue;
-    await prisma.publicAreaCleaningSession.create({
-      data: {
-        hotelId,
-        publicAreaId: area.id,
-        name: area.name,
-        housekeeperId: area.housekeeperId,
-        housekeeperName: area.housekeeper?.name ?? session.housekeeperName,
-        businessDate: current,
-        startedAt: now,
-      },
-    });
-    await prisma.publicArea.update({
-      where: { id: area.id },
-      data: { cleaningStartedAt: now },
-    });
-  }
+  // Do not carry an open timer into the next business day.
+  await closeLeftoverOpenSessions(hotelId, current, now);
 
   // A clean held for checkout expires with the business day. Do not send it to PMS tomorrow.
   await prisma.room.updateMany({
     where: { hotelId, pmsCleanDeferred: true },
     data: { pmsCleanDeferred: false },
+  });
+
+  // DND is a same-day door sign. Keep it on the closed-day snapshot, then clear it for morning.
+  await prisma.room.updateMany({
+    where: { hotelId, doNotDisturb: true },
+    data: { doNotDisturb: false },
   });
 
   // Night audit: clear every housekeeper assignment so morning starts with a fresh list.

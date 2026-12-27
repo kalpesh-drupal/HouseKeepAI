@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
-import { changeBeddingDue, isStayoverRoom, stayNights, type StayDate } from "@/lib/stay";
+import { canMarkDoNotDisturb, changeBeddingDue, isStayoverRoom, stayNights, type StayDate } from "@/lib/stay";
 
 export function RoomStayCue({
   roomId,
@@ -35,6 +35,7 @@ export function RoomStayCue({
   const stayover = isStayoverRoom(guestStatus, arrivalDate, departureDate);
   const bedding = changeBeddingDue(guestStatus, arrivalDate, departureDate);
   const note = notes?.trim();
+  const canDnd = canMarkDoNotDisturb(guestStatus) || dnd;
 
   async function toggleDnd() {
     if (!roomId) return;
@@ -51,7 +52,7 @@ export function RoomStayCue({
     router.refresh();
   }
 
-  if (!bedding && !stayover && !note && !dnd) return null;
+  if (!bedding && !stayover && !note && !dnd && !canDnd) return null;
 
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
@@ -68,7 +69,7 @@ export function RoomStayCue({
       {dnd && (
         <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold text-white">DND</span>
       )}
-      {showDnd && stayover && roomId && (
+      {showDnd && canDnd && roomId && (
         <button
           type="button"
           onClick={toggleDnd}

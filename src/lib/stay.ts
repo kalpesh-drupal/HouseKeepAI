@@ -37,6 +37,11 @@ export function stayDayNumber(arrival: StayDate, today = new Date()) {
  * A stayover is a guest still in the room past arrival and before check-out.
  * Reports that print "Stayover" count even when a date is missing.
  */
+/** Guest is still in the room, so a Do Not Disturb sign can be on the door. */
+export function canMarkDoNotDisturb(guestStatus: string | null | undefined) {
+  return guestStatus === "STAYOVER" || guestStatus === "OCCUPIED" || guestStatus === "DEPARTING";
+}
+
 export function isStayoverRoom(guestStatus: string | null | undefined, arrival: StayDate, departure: StayDate, today = new Date()) {
   if (guestStatus === "STAYOVER") return true;
   if (guestStatus !== "OCCUPIED") return false;

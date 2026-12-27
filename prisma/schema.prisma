@@ -222,6 +222,7 @@ model Hotel {
   publicAreas        PublicArea[]
   publicAreaDaySnapshots PublicAreaDaySnapshot[]
   publicAreaCleaningSessions PublicAreaCleaningSession[]
+  cartFillSessions   CartFillSession[]
 }
 
 model User {
@@ -251,6 +252,7 @@ model User {
   cleaningSessions   CleaningSession[]   @relation("CleaningSessions")
   assignedPublicAreas PublicArea[]       @relation("AssignedPublicAreaHousekeeper")
   publicAreaCleaningSessions PublicAreaCleaningSession[] @relation("PublicAreaCleaningSessions")
+  cartFillSessions   CartFillSession[]   @relation("CartFillSessions")
   pushSubscriptions  PushSubscription[]
   passwordResetRequests PasswordResetRequest[]
 
@@ -738,6 +740,27 @@ model PublicAreaCleaningSession {
   @@index([hotelId, businessDate])
   @@index([hotelId, housekeeperId, businessDate])
   @@index([publicAreaId, finishedAt])
+}
+
+/// Housekeeper cart fill, from start to finish. Time counts toward daily cleaning labor.
+model CartFillSession {
+  id              String           @id @default(cuid())
+  hotelId         String
+  housekeeperId   String?
+  housekeeperName String?
+  businessDate    DateTime
+  startedAt       DateTime
+  finishedAt      DateTime?
+  durationSeconds Int?
+  outcome         CleaningOutcome?
+  createdAt       DateTime         @default(now())
+
+  hotel       Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  housekeeper User? @relation("CartFillSessions", fields: [housekeeperId], references: [id], onDelete: SetNull)
+
+  @@index([hotelId, businessDate])
+  @@index([hotelId, housekeeperId, businessDate])
+  @@index([housekeeperId, finishedAt])
 }
 
 /// One housekeeper clean, from start to finish, kept for day, month, and year reports.
