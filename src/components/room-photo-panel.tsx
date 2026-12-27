@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Camera, Loader2 } from "lucide-react";
+import { PhotoCaptureButton } from "@/components/photo-capture-button";
 
 type Photo = {
   id: string;
@@ -24,20 +24,17 @@ export function RoomPhotoPanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function onFile(file: File) {
     setLoading(true);
     setError(null);
     const form = new FormData();
     form.append("file", file);
     form.append("type", type);
     const res = await fetch(`/api/rooms/${roomId}/photos`, { method: "POST", body: form });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     setLoading(false);
-    e.target.value = "";
-    if (!data.success) {
-      setError(data.error || "Upload failed");
+    if (!res.ok || !data?.success) {
+      setError(data?.error || "Upload failed");
       return;
     }
     router.refresh();
@@ -65,11 +62,12 @@ export function RoomPhotoPanel({
             <option value="general">General</option>
             <option value="maintenance">Maintenance</option>
           </select>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-800">
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
-            Upload
-            <input type="file" accept="image/*" capture="environment" className="hidden" onChange={onFile} disabled={loading} />
-          </label>
+          <PhotoCaptureButton
+            label={loading ? "Uploading…" : "Upload"}
+            disabled={loading}
+            onFile={onFile}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+          />
         </div>
       </div>
 

@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Camera } from "lucide-react";
+import { PhotoCaptureButton } from "@/components/photo-capture-button";
 
 export function MobileLostFoundForm({
   defaultRoomNumber = "",
@@ -79,17 +79,12 @@ export function MobileLostFoundForm({
         onChange={(e) => setStorageBin(e.target.value)}
         className="w-full rounded-xl border border-border px-3 py-2 text-sm"
       />
-      <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-sm">
-        <Camera className="h-4 w-4 text-primary" />
-        {file ? file.name : "Add photo"}
-        <input
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
-        />
-      </label>
+      <PhotoCaptureButton
+        label={file ? file.name : "Add photo"}
+        disabled={loading}
+        onFile={setFile}
+        className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-sm disabled:opacity-50"
+      />
       {error && <p className="text-sm text-red-600">{error}</p>}
       {done && <p className="text-sm text-emerald-700">{done}</p>}
       <button

@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Camera } from "lucide-react";
+import { PhotoCaptureButton } from "@/components/photo-capture-button";
 import { offlineAwareFetch } from "@/lib/offline/queue";
 
 export function MobileIssueForm({ roomId }: { roomId: string }) {
@@ -35,7 +35,13 @@ export function MobileIssueForm({ roomId }: { roomId: string }) {
       form.append("file", file);
       form.append("type", "maintenance");
       form.append("caption", notes.trim() || "Maintenance issue");
-      await fetch(`/api/rooms/${roomId}/photos`, { method: "POST", body: form });
+      const photoRes = await fetch(`/api/rooms/${roomId}/photos`, { method: "POST", body: form });
+      const photoData = await photoRes.json().catch(() => null);
+      if (!photoRes.ok || !photoData?.success) {
+        setLoading(false);
+        setError(photoData?.error || "Issue saved, but the photo did not upload");
+        return;
+      }
     }
 
     setNotes("");
@@ -56,17 +62,12 @@ export function MobileIssueForm({ roomId }: { roomId: string }) {
         rows={3}
         className="w-full rounded-xl border border-border px-3 py-2 text-sm"
       />
-      <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-sm">
-        <Camera className="h-4 w-4 text-primary" />
-        {file ? file.name : "Add photo of the issue"}
-        <input
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => setFile(e.target.files?.[0] || null)}
-        />
-      </label>
+      <PhotoCaptureButton
+        label={file ? file.name : "Add photo of the issue"}
+        disabled={loading}
+        onFile={setFile}
+        className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-border px-3 py-3 text-sm disabled:opacity-50"
+      />
       {error && <p className="text-sm text-red-600">{error}</p>}
       {done && <p className="text-sm text-emerald-700">{done}</p>}
       <button

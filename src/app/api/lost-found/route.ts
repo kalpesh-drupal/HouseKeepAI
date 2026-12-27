@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
       storageBin = String(form.get("storageBin") || "");
       const file = form.get("file");
       if (file instanceof File && file.size > 0) {
-        photoUrl = await savePublicImage(file, "lost-found");
+        photoUrl = await savePublicImage(file, session.user.hotelId);
       }
     } else {
       const body = await req.json();

@@ -223,6 +223,7 @@ model Hotel {
   publicAreaDaySnapshots PublicAreaDaySnapshot[]
   publicAreaCleaningSessions PublicAreaCleaningSession[]
   cartFillSessions   CartFillSession[]
+  mediaAssets        MediaAsset[]
 }
 
 model User {
@@ -524,6 +525,19 @@ model RoomPhoto {
   room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   @@index([roomId, createdAt])
+}
+
+/// Image bytes kept in the database so photos still load on serverless hosts.
+model MediaAsset {
+  id        String   @id @default(cuid())
+  hotelId   String
+  mimeType  String
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+
+  @@index([hotelId, createdAt])
 }
 
 model PmsConnection {

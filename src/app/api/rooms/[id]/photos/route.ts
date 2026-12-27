@@ -2,9 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { writeFile, mkdir } from "fs/promises";
-import path from "path";
-import { randomUUID } from "crypto";
+import { savePublicImage } from "@/lib/save-upload";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions);
@@ -43,33 +41,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "File required" }, { status: 400 });
   }
 
-  if (!file.type.startsWith("image/")) {
-    return NextResponse.json({ error: "Only image uploads are allowed" }, { status: 400 });
+  try {
+    const url = await savePublicImage(file, session.user.hotelId);
+    const photo = await prisma.roomPhoto.create({
+      data: {
+        roomId: id,
+        url,
+        type,
+        caption: caption || `${type} photo by ${session.user.name}`,
+      },
+    });
+
+    return NextResponse.json({ success: true, photo });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Upload failed";
+    return NextResponse.json({ error: message }, { status: 400 });
   }
-
-  if (file.size > 8 * 1024 * 1024) {
-    return NextResponse.json({ error: "Max file size is 8MB" }, { status: 400 });
-  }
-
-  const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-  const safeExt = ["jpg", "jpeg", "png", "webp", "gif"].includes(ext) ? ext : "jpg";
-  const filename = `${room.number}-${type}-${Date.now()}-${randomUUID().slice(0, 8)}.${safeExt}`;
-  const dir = path.join(process.cwd(), "public", "uploads", "rooms", room.id);
-  await mkdir(dir, { recursive: true });
-  const buffer = Buffer.from(await file.arrayBuffer());
-  await writeFile(path.join(dir, filename), buffer);
-
-  const url = `/uploads/rooms/${room.id}/${filename}`;
-  const photo = await prisma.roomPhoto.create({
-    data: {
-      roomId: id,
-      url,
-      type,
-      caption: caption || `${type} photo by ${session.user.name}`,
-    },
-  });
-
-  return NextResponse.json({ success: true, photo });
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

@@ -1,6 +1,6 @@
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, PermissionsAndroid, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 
 const LOGIN_PATH = "/login?mobile=1&callbackUrl=/m";
@@ -20,11 +20,26 @@ function buildUrls() {
 
 const URLS = buildUrls();
 
+async function requestCameraPermission() {
+  if (Platform.OS !== "android") return true;
+  const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA, {
+    title: "Camera permission",
+    message: "HouseKeepAI needs the camera for lost & found and room photos.",
+    buttonPositive: "Allow",
+    buttonNegative: "Deny",
+  });
+  return granted === PermissionsAndroid.RESULTS.GRANTED;
+}
+
 export default function App() {
   const [index, setIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const url = URLS[index] || URLS[0];
+
+  useEffect(() => {
+    void requestCameraPermission();
+  }, []);
 
   const source = useMemo(() => {
     if (!url) return { uri: "about:blank" };
@@ -94,6 +109,9 @@ export default function App() {
           thirdPartyCookiesEnabled
           mixedContentMode="always"
           setSupportMultipleWindows={false}
+          allowsInlineMediaPlayback
+          mediaPlaybackRequiresUserAction={false}
+          mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
           onError={(e) => fail(e.nativeEvent.description)}
           onHttpError={(e) => {
             if (e.nativeEvent.statusCode >= 500) fail(`HTTP ${e.nativeEvent.statusCode}`);
@@ -120,7 +138,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   center: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     padding: 24,
