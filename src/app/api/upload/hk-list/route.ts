@@ -5,6 +5,7 @@ import { applyHkListRows, dedupeBuildRows, HkImportMode, parsePmsHkReport, pmsRe
 import { extractPdfText, housekeepingCheckOffToCsv, pdfTextToCsv, pepRoomListToCsv, printedRoomListToCsv } from "@/lib/pdf-hk";
 import { prisma } from "@/lib/prisma";
 import { getReportPms } from "@/lib/pms/report-catalog";
+import { pepSheetPdfToCsv } from "@/lib/pms/pep-sheet-pdf";
 
 async function extractTextFromUpload(req: NextRequest): Promise<{
   text: string;
@@ -12,6 +13,7 @@ async function extractTextFromUpload(req: NextRequest): Promise<{
   mode: HkImportMode;
   reportPms: string;
   rawText: string;
+  pepSheetCsv?: string | null;
   error?: string;
   status?: number;
 }> {
@@ -21,6 +23,7 @@ async function extractTextFromUpload(req: NextRequest): Promise<{
   let mode: HkImportMode = "update";
   let reportPms = "";
   let rawText = "";
+  let pepSheetCsv: string | null = null;
 
   if (contentType.includes("multipart/form-data")) {
     const form = await req.formData();
@@ -53,7 +56,8 @@ async function extractTextFromUpload(req: NextRequest): Promise<{
             status: 400,
           };
         }
-        text = pdfTextToCsv(pdfText);
+        pepSheetCsv = await pepSheetPdfToCsv(buf, pdfText);
+        text = pepSheetCsv || pdfTextToCsv(pdfText);
         if (!text.trim()) {
           return {
             text: "",
@@ -117,7 +121,7 @@ async function extractTextFromUpload(req: NextRequest): Promise<{
     reportPms = String(body.pms || "");
   }
 
-  return { text, sourceFormat, mode, reportPms, rawText };
+  return { text, sourceFormat, mode, reportPms, rawText, pepSheetCsv };
 }
 
 export async function POST(req: NextRequest) {
@@ -153,7 +157,7 @@ export async function POST(req: NextRequest) {
     if (synxisCsv) source = synxisCsv;
   }
   if (profile.id === "PEP") {
-    const pepCsv = pepRoomListToCsv(reportText);
+    const pepCsv = extracted.pepSheetCsv || pepRoomListToCsv(reportText);
     if (pepCsv) source = pepCsv;
   }
   if (profile.id === "SKYTOUCH" || profile.id === "CHOICE_ADVANTAGE") {
@@ -193,7 +197,7 @@ export async function POST(req: NextRequest) {
       guestStay: resolved.guest || "",
       checkIn: row.arrivalDate || "",
       checkOut: row.departureDate || "",
-      notes: row.notes || "",
+      notes: [row.pepSheet?.serviceLabel, row.notes].filter(Boolean).join(" · "),
     };
   });
   return NextResponse.json({

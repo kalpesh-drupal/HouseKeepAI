@@ -157,6 +157,7 @@ export function HkUploadForm({
           The import reads only this PMS’s column titles and room-status words, then updates housekeeping and guest
           stay. The choice is saved on the hotel.
         </p>
+        {selectedPms?.reportHint && <p className="mt-2 text-xs font-medium">{selectedPms.reportHint}</p>}
       </div>
 
       {!compact && (

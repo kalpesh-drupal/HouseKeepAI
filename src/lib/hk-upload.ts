@@ -4,6 +4,7 @@ import { CLEANING_STAFF_ROLES, DEFAULT_CHECKLIST_ITEMS } from "@/lib/utils";
 import { resetRoomChecklist } from "@/lib/room-inventory";
 import { getReportPms, normalizeReportKey, type ReportPmsProfile } from "@/lib/pms/report-catalog";
 import { calendarDayKey, isStayoverRoom } from "@/lib/stay";
+import { findPepAssignee, mergePepSheetNotes, pepSheetBusinessDay, pepSheetStay } from "@/lib/pms/pep-sheet";
 import {
   cleanHoldUpdateData,
   cleanedWhileDepartingToday,
@@ -30,6 +31,8 @@ export type HkListRow = {
   arrivalDate?: string;
   departureDate?: string;
   estimatedMinutes?: number;
+  /** Row from the PEP Housekeeping Sheet, a partial daily list with no check-out date. */
+  pepSheet?: { serviceLabel?: string };
 };
 
 export type HkApplyResult = {
@@ -301,9 +304,25 @@ function reportStayFields(row: HkListRow) {
 function stayImportUpdate(
   row: HkListRow,
   guest: GuestStayStatus | undefined,
-  existing?: { arrivalDate: Date | null; departureDate: Date | null; guestStatus: GuestStayStatus; doNotDisturb: boolean }
+  existing?: {
+    arrivalDate: Date | null;
+    departureDate: Date | null;
+    guestStatus: GuestStayStatus;
+    doNotDisturb: boolean;
+    frontDeskNotes: string | null;
+  }
 ) {
   const fields = reportStayFields(row);
+  if (row.pepSheet) {
+    fields.frontDeskNotes = mergePepSheetNotes(existing?.frontDeskNotes, row.pepSheet.serviceLabel, row.notes) || null;
+    if (fields.departureDate === undefined) {
+      const sameGuest =
+        !!existing?.arrivalDate &&
+        !!fields.arrivalDate &&
+        calendarDayKey(existing.arrivalDate) === calendarDayKey(fields.arrivalDate);
+      if (!sameGuest) fields.departureDate = null;
+    }
+  }
   const nextGuest = guest ?? existing?.guestStatus;
   const nextArrival = fields.arrivalDate === undefined ? existing?.arrivalDate : fields.arrivalDate;
   const nextDeparture = fields.departureDate === undefined ? existing?.departureDate : fields.departureDate;
@@ -730,6 +749,7 @@ export function parsePmsHkReport(text: string, reportPms: string): PmsHkParse {
   let delimiter = ",";
   let mapped: Array<keyof HkListRow | undefined> = [];
   let foundHeaders: string[] = [];
+  let headerKeys: string[] = [];
 
   for (let i = 0; i < Math.min(lines.length, 40); i++) {
     const candidateDelimiter = detectDelimiter(lines[i]);
@@ -737,6 +757,7 @@ export function parsePmsHkReport(text: string, reportPms: string): PmsHkParse {
     const keys = cells.map((cell) => normalizeReportKey(cell));
     if (!keys.some((key) => profile.headers[key] === "roomNumber")) continue;
     headerIndex = i;
+    headerKeys = keys;
     delimiter = candidateDelimiter;
     foundHeaders = cells.map((cell) => cell.trim()).filter(Boolean);
     mapped = keys.map((key) => profile.headers[key] as keyof HkListRow | undefined);
@@ -753,6 +774,9 @@ export function parsePmsHkReport(text: string, reportPms: string): PmsHkParse {
   const hasRoomColumn = mapped.includes("roomNumber");
   const hasStatusColumn = mapped.some((key) => key === "status" || key === "guestStatus" || key === "service");
   const rows: HkListRow[] = [];
+  const isPepSheet = profile.id === "PEP" && headerKeys.includes("servicetype") && !headerKeys.includes("stayremarks");
+  const sheetDay = isPepSheet ? pepSheetBusinessDay(lines.slice(0, headerIndex).join("\n")) : "";
+  const sheetRooms = new Set<string>();
 
   for (const line of lines.slice(headerIndex + 1)) {
     const cols = splitCsvLine(line, delimiter);
@@ -781,6 +805,30 @@ export function parsePmsHkReport(text: string, reportPms: string): PmsHkParse {
 
     const roomNumber = normalizeRoomNumber(row.roomNumber || "");
     if (!looksLikeRoomNumber(roomNumber)) continue;
+    if (isPepSheet) {
+      if (sheetRooms.has(roomNumber)) continue;
+      sheetRooms.add(roomNumber);
+      const raw = (key: string) => cols[headerKeys.indexOf(key)]?.trim() || "";
+      const stay = pepSheetStay({
+        service: row.service,
+        occupancy: row.guestStatus,
+        arrival: row.arrivalDate,
+        businessDay: raw("businessday") || sheetDay,
+      });
+      const floor = Number(raw("floor").match(/\d+/)?.[0] || 0);
+      const assignee = /^(unassigned|none|n\/a|-+)$/i.test(row.housekeeperName || "") ? undefined : row.housekeeperName;
+      rows.push({
+        ...row,
+        roomNumber,
+        floor: floor || undefined,
+        housekeeperName: assignee,
+        service: stay.service || undefined,
+        arrivalDate: stay.arrivalDate,
+        departureDate: row.departureDate || stay.departureDate,
+        pepSheet: { serviceLabel: stay.serviceLabel },
+      });
+      continue;
+    }
     rows.push({ ...row, roomNumber });
   }
 
@@ -801,6 +849,9 @@ export function pmsReportError(profile: ReportPmsProfile, parsed: PmsHkParse, mo
   }
   if (!parsed.rows.length) {
     return `No rooms found in this ${profile.label} report.`;
+  }
+  if (mode === "build" && parsed.rows.some((row) => row.pepSheet)) {
+    return "The PEP Housekeeping Sheet lists only the rooms to clean today. Use Update room status for this sheet, or upload the Housekeeping Report of All Rooms to build the property.";
   }
   if (mode === "update" && !parsed.hasStatusColumn) {
     return `This ${profile.label} report has no room-status column. Expected: ${profileStatusColumns(profile).join(", ")}.`;
@@ -1066,7 +1117,9 @@ export async function applyHkListRows(
         housekeeperId = null;
         unassigned += 1;
       } else {
-        const matched = findHousekeeper(users, email || undefined, name || undefined);
+        const matched = row.pepSheet
+          ? findPepAssignee(users, name)
+          : findHousekeeper(users, email || undefined, name || undefined);
         if (matched) {
           housekeeperId = matched.id;
           assigned += 1;

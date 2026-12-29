@@ -1,6 +1,7 @@
 import { extractText, getDocumentProxy } from "unpdf";
 import { stackedRoomsToCsv } from "@/lib/hk-upload";
 import { isReportRoomHeader } from "@/lib/pms/report-catalog";
+import { pepSheetTextToCsv } from "@/lib/pms/pep-sheet";
 
 /**
  * Extract plain text from a PDF buffer (housekeeping lists exported as PDF).
@@ -367,7 +368,7 @@ function pepBusinessDayKey(raw: string) {
  * PDF text wraps long stay remarks onto the next lines.
  */
 export function pepRoomListToCsv(raw: string): string | null {
-  if (!/HSK STATUS/i.test(raw) || !/Stay Remarks/i.test(raw)) return null;
+  if (!/HSK STATUS/i.test(raw) || !/Stay Remarks/i.test(raw)) return pepSheetTextToCsv(raw);
 
   const lines = raw
     .split(/\r?\n/)

@@ -2,6 +2,7 @@ import { applyHkListRows, dedupeBuildRows, HkImportMode, parsePmsHkReport, pmsRe
 import { extractPdfText, housekeepingCheckOffToCsv, pdfTextToCsv, pepRoomListToCsv, printedRoomListToCsv } from "@/lib/pdf-hk";
 import { prisma } from "@/lib/prisma";
 import { getReportPms } from "@/lib/pms/report-catalog";
+import { pepSheetPdfToCsv } from "@/lib/pms/pep-sheet-pdf";
 
 export type ReportFileInput = {
   hotelId: string;
@@ -26,6 +27,7 @@ export async function importPmsReportFile(input: ReportFileInput) {
   let text = "";
   let rawText = "";
   let sourceFormat = "csv";
+  let pepSheetCsv: string | null = null;
 
   if (name.endsWith(".pdf") || mime === "application/pdf") {
     sourceFormat = "pdf";
@@ -34,7 +36,8 @@ export async function importPmsReportFile(input: ReportFileInput) {
     if (!pdfText) {
       throw new Error("Could not read text from the downloaded PDF.");
     }
-    text = pdfTextToCsv(pdfText);
+    if (profile.id === "PEP") pepSheetCsv = await pepSheetPdfToCsv(input.buffer, pdfText);
+    text = pepSheetCsv || pdfTextToCsv(pdfText);
     if (!text.trim()) {
       throw new Error("PDF downloaded but no room rows were detected.");
     }
@@ -62,7 +65,7 @@ export async function importPmsReportFile(input: ReportFileInput) {
     if (synxisCsv) source = synxisCsv;
   }
   if (profile.id === "PEP") {
-    const pepCsv = pepRoomListToCsv(reportText);
+    const pepCsv = pepSheetCsv || pepRoomListToCsv(reportText);
     if (pepCsv) source = pepCsv;
   }
   if (profile.id === "SKYTOUCH" || profile.id === "CHOICE_ADVANTAGE") {

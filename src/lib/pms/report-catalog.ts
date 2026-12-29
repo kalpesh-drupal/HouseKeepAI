@@ -24,7 +24,8 @@ export type ReportColumnField =
   | "guestName"
   | "notes"
   | "arrivalDate"
-  | "departureDate";
+  | "departureDate"
+  | "vip";
 
 type StayCode =
   | "VACANT"
@@ -50,6 +51,8 @@ export type ReportPmsProfile = {
   label: string;
   columns: string[];
   optionalColumns: string[];
+  /** Which reports to export from this PMS, shown on the upload form. */
+  reportHint?: string;
   statusValues: string[];
   guestValues: string[];
   sample: string;
@@ -429,9 +432,32 @@ export const REPORT_PMS_LIST: ReportPmsProfile[] = [
     id: "PEP",
     label: "PEP",
     columns: ["Room Number", "Room Type", "HSK STATUS", "Stay Remarks"],
-    optionalColumns: ["OCC STATUS", "Housekeeping Remarks", "Check In Date", "Check Out Date"],
+    optionalColumns: [
+      "OCC STATUS",
+      "Housekeeping Remarks",
+      "Check In Date",
+      "Check Out Date",
+      "Service Type",
+      "Room Status",
+      "Assigned To",
+      "Room Service Request",
+      "Upcoming VIP Guest",
+      "Arrival Date",
+    ],
+    reportHint:
+      "Use the Housekeeping Sheet for daily status and housekeeper assignments. Use the Housekeeping Report of All Rooms to build the property.",
     statusValues: ["DIRTY", "READY", "CLEAN", "INSPECTED", "PICKUP", "Vac/Dirty", "Vac/Ready", "Occ/Dirty", "Occ/Ready"],
-    guestValues: ["VACANT", "STAY OVER", "CHECKED IN", "Pending Depart", "Departed", "Arrival"],
+    guestValues: [
+      "VACANT",
+      "STAY OVER",
+      "CHECKED IN",
+      "Pending Depart",
+      "Departed",
+      "Arrival",
+      "CHECKOUT SERVICE",
+      "STAYOVER SERVICE",
+      "FULL SERVICE",
+    ],
     sample: [
       "Room Number,Room Type,Stay Remarks,HSK STATUS,OCC STATUS,Check In Date,Check Out Date",
       "101,NKJZ,STAY OVER,DIRTY,Occupied,2026-12-03,2027-02-01",
@@ -466,6 +492,10 @@ export const REPORT_PMS_LIST: ReportPmsProfile[] = [
       stayremarks: "service",
       occstatus: "guestStatus",
       housekeepingremarks: "notes",
+      servicetype: "service",
+      assignedto: "housekeeperName",
+      roomservicerequest: "notes",
+      upcomingvipguest: "vip",
       guestname: "guestName",
       guest: "guestName",
       housekeeper: "housekeeperName",
@@ -494,6 +524,9 @@ export const REPORT_PMS_LIST: ReportPmsProfile[] = [
       inhouse: stay("OCCUPIED"),
       pendingdepart: stay("DEPARTING"),
       pendingdeparture: stay("DEPARTING"),
+      checkoutservice: stay("DEPARTING"),
+      stayoverservice: stay("STAYOVER"),
+      fullservice: stay("STAYOVER"),
       ...COMBINED,
       ...BLOCKED,
       ...STAY_WORDS,
