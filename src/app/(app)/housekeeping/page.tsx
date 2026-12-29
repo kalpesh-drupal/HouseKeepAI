@@ -1,3 +1,4 @@
+import { getCleanEstimator } from "@/lib/clean-estimate";
 import { requireAuth } from "@/lib/session";
 import { getRoomDeskNotes, getRoomsForUser, getRoomsReadyToInspect } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
@@ -30,7 +31,7 @@ export default async function HousekeepingPage() {
   const session = await requireAuth();
   const canAssign = canAssignHousekeepers(session.user.role);
   const canInspect = canInspectRooms(session.user.role);
-  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle, cartFill] =
+  const [rooms, housekeepers, readyRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle, cartFill, estimate] =
     await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, session.user.role),
     canAssign
@@ -47,6 +48,7 @@ export default async function HousekeepingPage() {
     getHotelCleaningWorkflow(session.user.hotelId),
     getHotelCleaningStyle(session.user.hotelId),
     getCartFillBoard(session.user.hotelId, session.user.id),
+    getCleanEstimator(session.user.hotelId),
   ]);
   const myRooms =
     session.user.role === "HOUSEKEEPER" || session.user.role === "INSPECTOR"
@@ -219,7 +221,7 @@ export default async function HousekeepingPage() {
                     </div>
                     <div className="mt-2 flex gap-4 text-sm text-muted-foreground">
                       <span>Priority: {room.priority}</span>
-                      <span className="flex items-center gap-1"><Clock className="h-4 w-4" /> Est. {room.estimatedMinutes} min</span>
+                      <span className="flex items-center gap-1"><Clock className="h-4 w-4" /> Est. {estimate(room)} min</span>
                       <span>HK: {assignmentLabel(room)}</span>
                       {room.arrivalDate && <span>Arrival: {new Date(room.arrivalDate).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
                     </div>

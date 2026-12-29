@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { estimatedCleanMinutes } from "./stay";
 import { RoomStatus, CleaningStatus } from "@prisma/client";
 import { CLEANING_STAFF_ROLES, getStockAlert } from "./utils";
 
@@ -125,7 +126,7 @@ export async function buildAiInsights(hotelId: string): Promise<AiInsights> {
         reasons,
         status: room.status,
         suggestedHousekeeper: suggested,
-        estimatedMinutes: room.estimatedMinutes,
+        estimatedMinutes: estimatedCleanMinutes(room.guestStatus),
         isVip: room.isVip,
         isRush: room.isRush,
       };

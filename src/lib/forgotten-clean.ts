@@ -9,6 +9,7 @@ import {
   RoomStatus,
 } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { estimatedCleanMinutes, isStayoverClean } from "@/lib/stay";
 import { finalizeForgottenRoom, markRoomDirty, type RoomWork } from "@/lib/room-cleaning";
 import { getHotelCleaningStyle, isTeamAssigned, teamPartsComplete } from "@/lib/cleaning-style";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
@@ -20,7 +21,7 @@ const CARRYOVER_MATCH_MS = 5000;
 export type StayCleanBucket = "stayover" | "checkout";
 
 export function stayCleanBucket(guest: GuestStayStatus | null | undefined): StayCleanBucket {
-  if (guest === GuestStayStatus.STAYOVER || guest === GuestStayStatus.OCCUPIED) return "stayover";
+  if (isStayoverClean(guest)) return "stayover";
   return "checkout";
 }
 
@@ -44,7 +45,6 @@ export async function typicalCleanSeconds(input: {
   businessDate: Date;
   housekeeperId?: string | null;
   guestStatus?: GuestStayStatus | null;
-  estimatedMinutes?: number | null;
   taskRole?: CleaningTaskRole;
 }) {
   const sessions = await prisma.cleaningSession.findMany({
@@ -82,7 +82,7 @@ export async function typicalCleanSeconds(input: {
     median(hotelBucket) ??
     median(housekeeperAny) ??
     median(hotelAny) ??
-    Math.max(8, input.estimatedMinutes ?? 30) * 60;
+    estimatedCleanMinutes(input.guestStatus) * 60;
 
   if (input.taskRole === CleaningTaskRole.BEDS || input.taskRole === CleaningTaskRole.REST || input.taskRole === CleaningTaskRole.BATH) {
     return Math.max(5 * 60, Math.round(picked / 2));
@@ -184,7 +184,6 @@ export async function finishForgottenCleansAtDayClose(hotelId: string, closingDa
           businessDate: session.businessDate,
           housekeeperId: session.housekeeperId,
           guestStatus: session.assignedGuestStatus ?? room.guestStatus,
-          estimatedMinutes: room.estimatedMinutes,
           taskRole: session.taskRole,
         });
         await closeSessionWithTypicalTime({
@@ -261,7 +260,6 @@ export async function finishForgottenCleansAtDayClose(hotelId: string, closingDa
         businessDate: session.businessDate,
         housekeeperId: session.housekeeperId ?? room.housekeeperId,
         guestStatus: session.assignedGuestStatus ?? room.guestStatus,
-        estimatedMinutes: room.estimatedMinutes,
         taskRole: CleaningTaskRole.SOLO,
       });
       await closeSessionWithTypicalTime({
@@ -282,7 +280,6 @@ export async function finishForgottenCleansAtDayClose(hotelId: string, closingDa
         businessDate: closingDate,
         housekeeperId: room.housekeeperId,
         guestStatus: room.guestStatus,
-        estimatedMinutes: room.estimatedMinutes,
       });
       const finishedAt = new Date(
         Math.min(auditAt.getTime(), room.cleaningStartedAt.getTime() + durationSeconds * 1000)
@@ -538,14 +535,13 @@ export async function repairOvernightCarryoverCleans(hotelId?: string) {
 
     const room = await prisma.room.findUnique({
       where: { id: session.roomId },
-      select: { estimatedMinutes: true, guestStatus: true },
+      select: { guestStatus: true },
     });
     const durationSeconds = await typicalCleanSeconds({
       hotelId: session.hotelId,
       businessDate: session.businessDate,
       housekeeperId: session.housekeeperId,
       guestStatus: session.assignedGuestStatus ?? room?.guestStatus,
-      estimatedMinutes: room?.estimatedMinutes,
       taskRole: session.taskRole,
     });
     const finishedAt = new Date(session.startedAt.getTime() + durationSeconds * 1000);

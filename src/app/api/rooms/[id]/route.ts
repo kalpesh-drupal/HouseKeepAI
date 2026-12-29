@@ -545,7 +545,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       await prisma.room.update({
         where: { id },
         data: {
-          estimatedMinutes: room.estimatedMinutes + extra,
           priority: Math.max(room.priority, 8),
           frontDeskNotes: [room.frontDeskNotes, delayNote].filter(Boolean).join("\n"),
           manualLock: true,

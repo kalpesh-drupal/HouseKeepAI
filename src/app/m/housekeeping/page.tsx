@@ -1,3 +1,4 @@
+import { getCleanEstimator } from "@/lib/clean-estimate";
 import { requireAuth } from "@/lib/session";
 import { getLatestRoomDeskNotes, getRoomsForUser } from "@/lib/queries";
 import Link from "next/link";
@@ -21,7 +22,7 @@ import { getHotelCleaningStyle, isAssignedToRoom, taskRoleForUser } from "@/lib/
 export default async function MobileHousekeepingPage() {
   const session = await requireAuth();
   const role = session.user.role;
-  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle, cartFill] =
+  const [loadedRooms, pmsProvider, deskNotes, publicAreas, cleaningWorkflow, cleaningStyle, cartFill, estimate] =
     await Promise.all([
     getRoomsForUser(session.user.hotelId, session.user.id, role),
     activePortalProvider(session.user.hotelId),
@@ -30,6 +31,7 @@ export default async function MobileHousekeepingPage() {
     getHotelCleaningWorkflow(session.user.hotelId),
     getHotelCleaningStyle(session.user.hotelId),
     getCartFillBoard(session.user.hotelId, session.user.id),
+    getCleanEstimator(session.user.hotelId),
   ]);
   const rooms = loadedRooms.filter((room) => {
     if (isOnInspectionList(room.status, room.cleaningStatus)) return false;
@@ -80,7 +82,7 @@ export default async function MobileHousekeepingPage() {
           status: r.status,
           cleaningStatus: r.cleaningStatus,
           priority: r.priority,
-          estimatedMinutes: r.estimatedMinutes,
+          estimatedMinutes: estimate(r),
           isVip: r.isVip,
           isRush: r.isRush,
           checklistItems: r.checklistItems.map((c) => ({
@@ -160,7 +162,7 @@ export default async function MobileHousekeepingPage() {
               </p>
               <p className="mb-3 text-xs text-muted-foreground">
                 {room.type ? `${room.type} · ` : ""}
-                Priority {room.priority} · Est. {room.estimatedMinutes} min
+                Priority {room.priority} · Est. {estimate(room)} min
                 {(() => {
                   const role = taskRoleForUser(room, session.user.id, cleaningStyle);
                   if (role === "BEDS") return " · Beds";

@@ -1,3 +1,4 @@
+import { getCleanEstimator } from "@/lib/clean-estimate";
 import { requireAuth } from "@/lib/session";
 import { getRoomById, getRoomDeskNotes } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
@@ -31,7 +32,7 @@ export default async function MobileRoomPage({
   const session = await requireAuth(undefined, "/login?callbackUrl=/m");
   const { id } = await params;
   const query = await searchParams;
-  const [room, pmsProvider, deskNotes, cleaningWorkflow, cleaningStyle, amenities] = await Promise.all([
+  const [room, pmsProvider, deskNotes, cleaningWorkflow, cleaningStyle, amenities, estimate] = await Promise.all([
     getRoomById(id, session.user.hotelId),
     activePortalProvider(session.user.hotelId),
     getRoomDeskNotes(session.user.hotelId, [id]),
@@ -45,6 +46,7 @@ export default async function MobileRoomPage({
       select: { id: true, category: true, unit: true, quantity: true },
       orderBy: { category: "asc" },
     }),
+    getCleanEstimator(session.user.hotelId),
   ]);
   if (!room) notFound();
   const cfg = ROOM_STATUS_CONFIG[room.status];
@@ -86,7 +88,7 @@ export default async function MobileRoomPage({
       </div>
       <p className="text-sm text-muted-foreground">
         Guest: {room.guestName || "—"} · {guestStayLabel(room.guestStatus, room.status).label} · HK:{" "}
-        {assignmentLabel(room)} · Est. {room.estimatedMinutes} min
+        {assignmentLabel(room)} · Est. {estimate(room)} min
         {myRole === "BEDS" ? " · Your job: Beds" : myRole === "BATH" ? " · Your job: Bathroom" : myRole === "REST" ? " · Your job: Rest of room" : ""}
       </p>
 
@@ -95,7 +97,7 @@ export default async function MobileRoomPage({
         roomNumber={room.number}
         status={room.status}
         cleaningStatus={room.cleaningStatus}
-        estimatedMinutes={room.estimatedMinutes}
+        estimatedMinutes={estimate(room)}
         amenities={amenities}
         cleaningWorkflow={cleaningWorkflow}
         taskRole={myRole}

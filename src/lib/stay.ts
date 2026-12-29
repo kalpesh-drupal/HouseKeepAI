@@ -68,3 +68,15 @@ export function changeBeddingDue(
   if (day == null || day < 4 || day > nights) return false;
   return day % 4 === 0;
 }
+
+export const STAYOVER_CLEAN_MINUTES = 12;
+export const CHECKOUT_CLEAN_MINUTES = 28;
+
+/** A guest staying on is a stayover clean. Any other room is cleaned as a checkout. */
+export function isStayoverClean(guestStatus: string | null | undefined) {
+  return guestStatus === "STAYOVER" || guestStatus === "OCCUPIED";
+}
+
+export function estimatedCleanMinutes(guestStatus: string | null | undefined, extraMinutes = 0) {
+  return (isStayoverClean(guestStatus) ? STAYOVER_CLEAN_MINUTES : CHECKOUT_CLEAN_MINUTES) + extraMinutes;
+}
