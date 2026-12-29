@@ -165,6 +165,7 @@ export async function runPmsSync(hotelId: string, provider: PmsProvider) {
 export async function runDuePmsSyncs() {
   const connections = await prisma.pmsConnection.findMany({
     where: { OR: [{ enabled: true }, { portalEnabled: true }] },
+    include: { hotel: { select: { timezone: true } } },
   });
   const results = [];
 
@@ -191,14 +192,17 @@ export async function runDuePmsSyncs() {
 
   for (const conn of connections) {
     const intervalMs = Math.max(1, conn.syncIntervalMinutes || 10) * 60 * 1000;
+    const isPortal = conn.portalEnabled && (conn.provider === "SKYTOUCH" || conn.provider === "SYNXIS");
     const due =
-      !conn.lastSyncAt || Date.now() - conn.lastSyncAt.getTime() >= intervalMs;
+      (isPortal && !playwrightBlocked) ||
+      !conn.lastSyncAt ||
+      Date.now() - conn.lastSyncAt.getTime() >= intervalMs;
     if (!due) {
       results.push({ provider: conn.provider, hotelId: conn.hotelId, skipped: true, reason: "not_due" });
       continue;
     }
 
-    if (conn.portalEnabled && (conn.provider === "SKYTOUCH" || conn.provider === "SYNXIS")) {
+    if (isPortal) {
       if (playwrightBlocked) {
         results.push({
           provider: conn.provider,
@@ -210,8 +214,12 @@ export async function runDuePmsSyncs() {
         continue;
       }
       try {
-        const { runPortalCollect } = await import("@/lib/pms/portal-collect");
-        const result = await runPortalCollect(conn.hotelId, conn.provider);
+        const { runScheduledPortalCollect } = await import("@/lib/pms/scheduled-collect");
+        const result = await runScheduledPortalCollect(conn);
+        if (!result) {
+          results.push({ provider: conn.provider, hotelId: conn.hotelId, skipped: true, reason: "not_due" });
+          continue;
+        }
         results.push({
           provider: conn.provider,
           hotelId: conn.hotelId,

@@ -7,6 +7,10 @@ Hotels only connect portal credentials in the PMS settings UI. They never instal
 **SkyTouch:** Collect + Mark Clean → Ready. Heuristic ~45-day password rotate (same idea as SynXis); new password stored encrypted. If the change form is not recognized, the agent dumps HTML under `.tmp/skytouch-password-change-*.html` and logs the URL — then set the password manually on the PMS page or override `portalSelectors.currentPassword` / `newPassword` / `confirmPassword` / `passwordChangeSubmit`.  
 **SynXis (opt-in):** Collect goes Front Office → Housekeeping → Room Status and imports Clean/Dirty rooms with occupancy (Vacant/Occupied) and guest stay (Stayover/Departing/Checked-out). It does not scrape SPH Dashboard flash (occupancy %, pre-arrival, arrivals, ADR). Mark Clean → Clean. Email OTP + Remember me (~3 days) via IMAP; encrypted session reuse; ~45-day password rotate. Override `portalSelectors.frontOfficeLink` / `housekeepingLink` / `boardUrl` if menus differ. Prefer SPH API later if Aven grants access.
 
+## Collect schedule
+
+From 6:00 AM to 6:00 PM hotel time, each hotel collects on its sync interval. Overnight it collects at 10:00 PM and 3:15 AM (`src/lib/pms/collect-schedule.ts`). A failed overnight collect gets up to 3 attempts, 10 minutes apart. The Collect button still triggers one collect overnight. Mark Clean write-back and the 3:00 AM night audit run on their usual loops all night.
+
 ## Where a Mark Clean fails
 
 Vercel only queues the room. The agent opens Chrome, signs into SkyTouch, opens Housekeeping Center, sets Ready, and clicks Save. Each of those is a log line:

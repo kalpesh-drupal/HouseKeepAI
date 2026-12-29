@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/context";
+import { COLLECT_SCHEDULE_LABEL } from "@/lib/pms/collect-schedule";
 
 const PROVIDERS = [
   "SKYTOUCH",
@@ -409,6 +410,9 @@ export function PmsPanel({ connections, logs }: { connections: Connection[]; log
                         {isSynxis
                           ? "Optional. Enable to collect SynXis room status into HouseKeepAI and to write Mark Clean back as Clean. Leave password blank when saving to keep the current one."
                           : "Use the hotel&apos;s SkyTouch web login. Leave password blank when saving to keep the current one."}
+                      </p>
+                      <p className={`mt-1 text-xs ${isSynxis ? "text-indigo-900" : "text-emerald-900"}`}>
+                        {COLLECT_SCHEDULE_LABEL}
                       </p>
                     </div>
                     <label

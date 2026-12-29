@@ -6,6 +6,7 @@ import { PmsProvider } from "@prisma/client";
 import { runPmsSync } from "@/lib/pms/sync";
 import { encryptSecret } from "@/lib/crypto-secret";
 import { runPortalCollect } from "@/lib/pms/portal-collect";
+import { requestNightCollect } from "@/lib/pms/scheduled-collect";
 import { normalizeSkyTouchLoginUrl } from "@/lib/pms/skytouch-portal";
 
 const VALID_PROVIDERS: PmsProvider[] = [
@@ -185,14 +186,20 @@ export async function POST(req: NextRequest) {
       const deferred = playwrightHostUnsupportedReason();
       if (deferred) {
         // Keep portal on so the Railway agent picks this hotel up on its next tick.
-        await prisma.pmsConnection.updateMany({
+        const enabled = await prisma.pmsConnection.updateMany({
           where: { hotelId: session.user.hotelId, provider },
           data: { portalEnabled: true },
         });
+        const queued =
+          enabled.count > 0 &&
+          (provider === "SKYTOUCH" || provider === "SYNXIS") &&
+          (await requestNightCollect(session.user.hotelId, provider));
         return NextResponse.json({
           success: true,
           deferred: true,
-          message: deferred,
+          message: queued
+            ? "Collect requested. The PMS agent will run it in the next few minutes. Check Last sync for the result."
+            : deferred,
           updated: 0,
           created: 0,
           skipped: 0,

@@ -170,7 +170,7 @@ async function runCollects() {
   chromeBusy = "collect";
   const prisma = new PrismaClient();
   try {
-    const { runPortalCollect } = await import("../src/lib/pms/portal-collect");
+    const { runScheduledPortalCollect } = await import("../src/lib/pms/scheduled-collect");
     await prisma.$connect();
     const providers = agentProviders();
     const connections = await prisma.pmsConnection.findMany({
@@ -178,6 +178,7 @@ async function runCollects() {
         portalEnabled: true,
         provider: { in: providers },
       },
+      include: { hotel: { select: { timezone: true } } },
       orderBy: [{ provider: "asc" }, { hotelId: "asc" }],
     });
     const owned = connections.filter((conn) => agentOwnsHotel(conn.hotelId));
@@ -185,11 +186,10 @@ async function runCollects() {
       `collect tick hotels_with_portal=${connections.length} owned=${owned.length} providers=${providers.join(",") || "none"} slot=${agentSlotLabel()}`
     );
     for (const conn of owned) {
-      const intervalMs = Math.max(1, conn.syncIntervalMinutes || 10) * 60 * 1000;
-      const due = !conn.lastSyncAt || Date.now() - conn.lastSyncAt.getTime() >= intervalMs;
-      if (!due) continue;
       try {
-        const result = await runPortalCollect(conn.hotelId, conn.provider);
+        // Daytime follows the sync interval; overnight runs only at 10 PM and 3:15 AM.
+        const result = await runScheduledPortalCollect(conn);
+        if (!result) continue;
         log(
           `collect provider=${conn.provider} hotel=${conn.hotelId} updated=${result.imported.updated} created=${result.imported.created} skipped=${result.imported.skipped}`
         );
