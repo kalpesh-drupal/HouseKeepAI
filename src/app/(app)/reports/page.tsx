@@ -107,6 +107,30 @@ export default async function ReportsPage({
   ];
 
   const exportRows: Record<string, string | number>[] = [
+    {
+      Type: "Stay",
+      Date: data.label,
+      Name: "Checkouts",
+      Detail: period === "day" ? "Rooms checked out" : "Checked-out room-days",
+      Minutes: data.stayCounts.checkouts,
+      Average: "",
+    },
+    {
+      Type: "Stay",
+      Date: data.label,
+      Name: "Departing",
+      Detail: period === "day" ? "Guests leaving today" : "Departing room-days",
+      Minutes: data.stayCounts.departing,
+      Average: "",
+    },
+    {
+      Type: "Stay",
+      Date: data.label,
+      Name: "Stay over",
+      Detail: period === "day" ? "Guests staying on" : "Stayover room-days",
+      Minutes: data.stayCounts.stayovers,
+      Average: "",
+    },
     ...data.employeeRows.map((row) => ({
       Type: "Employee",
       Date: data.label,
@@ -322,6 +346,26 @@ export default async function ReportsPage({
           title="Inspection score"
           value={`${data.inspectionScores.avgScore}%`}
           subtitle={`${data.inspectionScores.approved} approved · ${data.inspectionScores.rejected} rejected`}
+          variant="info"
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard
+          title="Checkouts"
+          value={data.stayCounts.checkouts}
+          subtitle={period === "day" ? "Rooms checked out" : "Checked-out room-days"}
+        />
+        <StatCard
+          title="Departing"
+          value={data.stayCounts.departing}
+          subtitle={period === "day" ? "Guests leaving today" : "Departing room-days"}
+          variant="warning"
+        />
+        <StatCard
+          title="Stay over"
+          value={data.stayCounts.stayovers}
+          subtitle={period === "day" ? "Guests staying on" : "Stayover room-days"}
           variant="info"
         />
       </div>

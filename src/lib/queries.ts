@@ -1020,6 +1020,11 @@ export async function getReportData(
   for (const room of roomRecords) {
     statusCounts.set(room.status, (statusCounts.get(room.status) ?? 0) + 1);
   }
+  const stayCounts = {
+    checkouts: roomRecords.filter((room) => room.guestStatus === GuestStayStatus.CHECKED_OUT).length,
+    departing: roomRecords.filter((room) => room.guestStatus === GuestStayStatus.DEPARTING).length,
+    stayovers: roomRecords.filter((room) => room.guestStatus === GuestStayStatus.STAYOVER).length,
+  };
 
   const employeeStats = new Map<
     string,
@@ -1362,6 +1367,7 @@ export async function getReportData(
     employees,
     employeeId,
     statusCounts: [...statusCounts.entries()].map(([status, count]) => ({ status, count })),
+    stayCounts,
     roomCount: roomRecords.length,
     roomRows: period === "day" ? roomRecords : [],
     publicAreaRows: period === "day" ? publicAreaRecords : [],
