@@ -443,9 +443,10 @@ export const REPORT_PMS_LIST: ReportPmsProfile[] = [
       "Room Service Request",
       "Upcoming VIP Guest",
       "Arrival Date",
+      "Departure Date",
     ],
     reportHint:
-      "Use the Housekeeping Sheet for daily status and housekeeper assignments. Use the Housekeeping Report of All Rooms to build the property.",
+      "Use either Housekeeping Sheet for the daily room list. The sheet with Assigned To also updates housekeepers. Use the Housekeeping Report of All Rooms to build the property.",
     statusValues: ["DIRTY", "READY", "CLEAN", "INSPECTED", "PICKUP", "Vac/Dirty", "Vac/Ready", "Occ/Dirty", "Occ/Ready"],
     guestValues: [
       "VACANT",

@@ -2,7 +2,8 @@ import { requireAuth } from "@/lib/session";
 import { getRoomById, getRoomDeskNotes } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
-import { canAccessNav, canAssignHousekeepers, CLEANING_STAFF_ROLES, cleaningStaffLabel, guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
+import { canAccessNav, canAssignHousekeepers, canSetRoomHkStatus, CLEANING_STAFF_ROLES, cleaningStaffLabel, guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
+import { RoomStayControl } from "@/components/room-stay-control";
 import { RoomActions } from "@/components/room-actions";
 import { RoomQrCard } from "@/components/room-qr";
 import { RoomPhotoPanel } from "@/components/room-photo-panel";
@@ -191,6 +192,10 @@ export default async function RoomDetailsPage({ params }: { params: Promise<{ id
           createdAt: p.createdAt,
         }))}
       />
+
+      {canSetRoomHkStatus(session.user.role) ? (
+        <RoomStayControl roomId={room.id} guestStatus={room.guestStatus} />
+      ) : null}
 
       <RoomActions
         roomId={room.id}

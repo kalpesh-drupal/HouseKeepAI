@@ -3,7 +3,8 @@ import { requireAuth } from "@/lib/session";
 import { getRoomById, getRoomDeskNotes } from "@/lib/queries";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
-import { guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
+import { canSetRoomHkStatus, guestStayLabel, ROOM_STATUS_CONFIG } from "@/lib/utils";
+import { RoomStayControl } from "@/components/room-stay-control";
 import { MobilePhotoUpload } from "@/components/mobile-photo-upload";
 import { MobileRoomWork } from "@/components/mobile-room-work";
 import { RoomNotesEditor } from "@/components/room-notes-editor";
@@ -91,6 +92,10 @@ export default async function MobileRoomPage({
         {assignmentLabel(room)} · Est. {estimate(room)} min
         {myRole === "BEDS" ? " · Your job: Beds" : myRole === "BATH" ? " · Your job: Bathroom" : myRole === "REST" ? " · Your job: Rest of room" : ""}
       </p>
+
+      {canSetRoomHkStatus(session.user.role) ? (
+        <RoomStayControl roomId={room.id} guestStatus={room.guestStatus} />
+      ) : null}
 
       <MobileRoomWork
         roomId={room.id}

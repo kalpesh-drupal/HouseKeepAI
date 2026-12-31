@@ -61,6 +61,7 @@ export default async function DashboardPage() {
       UserRole.EXECUTIVE_HOUSEKEEPER,
       UserRole.HEAD_HOUSEKEEPER,
       UserRole.HOUSEKEEPING_MANAGER,
+      UserRole.FRONT_DESK,
     ] as UserRole[]
   ).includes(session.user.role);
   const canOpenPms = canAccessNav(session.user.role, [UserRole.OWNER, UserRole.GENERAL_MANAGER], "/pms");
@@ -243,7 +244,7 @@ export default async function DashboardPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {roomCount === 0 ? (
+              {roomCount === 0 && session.user.role !== UserRole.FRONT_DESK ? (
                 <Link
                   href="/upload?mode=build"
                   className="rounded-xl bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"

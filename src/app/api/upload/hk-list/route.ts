@@ -128,7 +128,7 @@ export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session?.user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  if (!["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"].includes(session.user.role)) {
+  if (!["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "FRONT_DESK"].includes(session.user.role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
@@ -169,6 +169,12 @@ export async function POST(req: NextRequest) {
   // If hotel has no rooms yet and user didn't pick a mode, prefer build
   let mode = extracted.mode;
   const roomCount = await prisma.room.count({ where: { hotelId: session.user.hotelId } });
+  if (session.user.role === "FRONT_DESK" && (mode === "build" || roomCount === 0)) {
+    return NextResponse.json(
+      { error: "Front desk can update room status from a report. Ask a manager to build the property room list." },
+      { status: 403 }
+    );
+  }
   if (roomCount === 0 && mode === "update") {
     mode = "build";
   }

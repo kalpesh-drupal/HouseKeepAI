@@ -71,7 +71,7 @@ export const NAV_ITEMS = [
   { href: "/lost-found", label: "Lost & Found", icon: "Search", roles: [UserRole.HOUSEKEEPER, UserRole.FRONT_DESK, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.GENERAL_MANAGER, UserRole.OWNER] },
   { href: "/reports", label: "Reports", icon: "BarChart3", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER, UserRole.FRONT_DESK] },
   { href: "/ai", label: "AI Assistant", icon: "Bot", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER] },
-  { href: "/upload", label: "HK Report Import", icon: "Upload", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER] },
+  { href: "/upload", label: "HK Report Import", icon: "Upload", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER, UserRole.FRONT_DESK] },
   { href: "/pms", label: "PMS Connectors", icon: "Plug", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER] },
   { href: "/pms-log", label: "PMS Log", icon: "ScrollText", roles: [UserRole.OWNER, UserRole.GENERAL_MANAGER, UserRole.EXECUTIVE_HOUSEKEEPER, UserRole.HEAD_HOUSEKEEPER, UserRole.HOUSEKEEPING_MANAGER] },
   { href: "/m", label: "Mobile App", icon: "Smartphone", roles: "all" as const },
@@ -157,6 +157,19 @@ const ROOM_HK_STATUS_ROLES: UserRole[] = [
 
 export function canSetRoomHkStatus(role: UserRole) {
   return ROOM_HK_STATUS_ROLES.includes(role);
+}
+
+/** Daily housekeeping report upload. Front desk can update status; they cannot rebuild the property. */
+const HK_REPORT_UPLOAD_ROLES: UserRole[] = [
+  ...ROOM_HK_STATUS_ROLES,
+];
+
+export function canUploadHkReport(role: UserRole) {
+  return HK_REPORT_UPLOAD_ROLES.includes(role);
+}
+
+export function canBuildPropertyFromReport(role: UserRole) {
+  return role !== UserRole.FRONT_DESK && canUploadHkReport(role);
 }
 
 export function cleaningStaffLabel(name: string, role: UserRole) {

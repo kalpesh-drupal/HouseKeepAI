@@ -15,6 +15,7 @@ export const FRONT_DESK_DESKTOP_MENUS = [
   "/guest-requests",
   "/lost-found",
   "/reports",
+  "/upload",
   "/m",
 ] as const;
 
@@ -31,7 +32,7 @@ const DESKTOP_NAV = [
   { href: "/lost-found", roles: ["HOUSEKEEPER", "FRONT_DESK", "EXECUTIVE_HOUSEKEEPER", "GENERAL_MANAGER", "OWNER"] },
   { href: "/reports", roles: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "FRONT_DESK"] },
   { href: "/ai", roles: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"] },
-  { href: "/upload", roles: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"] },
+  { href: "/upload", roles: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "FRONT_DESK"] },
   { href: "/pms", roles: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"] },
   { href: "/pms-log", roles: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"] },
   { href: "/m", roles: "all" as const },

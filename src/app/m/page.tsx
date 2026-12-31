@@ -82,7 +82,7 @@ export default async function MobileDashboardPage() {
       title: "Upload housekeeping report",
       detail: "Update Dirty / Clean room status",
       icon: Upload,
-      show: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER"].includes(role),
+      show: ["OWNER", "GENERAL_MANAGER", "EXECUTIVE_HOUSEKEEPER", "HEAD_HOUSEKEEPER", "HOUSEKEEPING_MANAGER", "FRONT_DESK"].includes(role),
     },
     {
       href: "/m/messages",

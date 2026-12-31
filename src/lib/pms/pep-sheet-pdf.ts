@@ -59,7 +59,8 @@ function readHeader(items: Item[]) {
   columns.sort((a, b) => a.center - b.center);
 
   const has = (field: PepSheetField) => columns.some((column) => column.field === field);
-  if (!has("room") || !has("status") || !has("occupancy")) return null;
+  // The assignment sheet has occupancy. The compact sheet has a departure date instead.
+  if (!has("room") || !has("status") || (!has("occupancy") && !has("departure"))) return null;
   return { columns, bottom: Math.min(...band.map((item) => item.y)) };
 }
 

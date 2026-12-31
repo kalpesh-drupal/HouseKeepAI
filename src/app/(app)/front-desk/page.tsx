@@ -34,6 +34,13 @@ export default async function FrontDeskPage() {
         <p className="text-muted-foreground">
           Dirty rooms, the housekeeping team, and a message the housekeeper can read on the room.
         </p>
+        <p className="mt-2 text-sm">
+          <Link href="/upload?mode=update" className="font-medium text-primary underline">
+            Upload a housekeeping report
+          </Link>
+          {" "}
+          to refresh room status after the morning update. Open a room to mark a guest checked out, departing, or stayover.
+        </p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">

@@ -30,6 +30,7 @@ import { canMarkDoNotDisturb } from "@/lib/stay";
 import { beginCleaningSession } from "@/lib/cleaning-log";
 import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
 import { wasCleanedOnOpenBusinessDay } from "@/lib/pms/clean-hold";
+import { isDeskStayStatus, setRoomGuestStay } from "@/lib/room-stay-update";
 import { rollHotelDay } from "@/lib/day-roll";
 import { getHotelCleaningWorkflow } from "@/lib/cleaning-workflow";
 import { getHotelCleaningStyle, isAssignedToRoom, isTeamPartRole, taskRoleForUser } from "@/lib/cleaning-style";
@@ -58,7 +59,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const { id } = await params;
   const body = await req.json();
-  const { action, targetRoomId, notes, guestNotes, frontDeskNotes, number, type, floor, housekeeperId, extraMinutes, reason } = body;
+  const { action, targetRoomId, notes, guestNotes, frontDeskNotes, number, type, floor, housekeeperId, extraMinutes, reason, stay } = body;
 
   // Inventory edit: room number / type / floor (hotel map source of truth)
   if (action === "update_inventory") {
@@ -345,6 +346,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         await markRoomClean(room, session.user.id, isCleaningStaff(session.user.role));
       }
       break;
+    }
+
+    case "set_guest_stay": {
+      if (!canSetRoomHkStatus(session.user.role)) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+      if (typeof stay !== "string" || !isDeskStayStatus(stay)) {
+        return NextResponse.json({ error: "Choose checked out, departing, or stayover" }, { status: 400 });
+      }
+      const result = await setRoomGuestStay(room, stay);
+      return NextResponse.json({ success: true, ...result });
     }
 
     case "mark_dirty": {

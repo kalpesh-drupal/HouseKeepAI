@@ -813,6 +813,7 @@ export function parsePmsHkReport(text: string, reportPms: string): PmsHkParse {
         service: row.service,
         occupancy: row.guestStatus,
         arrival: row.arrivalDate,
+        departure: row.departureDate,
         businessDay: raw("businessday") || sheetDay,
       });
       const floor = Number(raw("floor").match(/\d+/)?.[0] || 0);
@@ -824,7 +825,7 @@ export function parsePmsHkReport(text: string, reportPms: string): PmsHkParse {
         housekeeperName: assignee,
         service: stay.service || undefined,
         arrivalDate: stay.arrivalDate,
-        departureDate: row.departureDate || stay.departureDate,
+        departureDate: stay.departureDate ?? row.departureDate,
         pepSheet: { serviceLabel: stay.serviceLabel },
       });
       continue;

@@ -35,6 +35,7 @@ export function HkUploadForm({
   initialMode,
   currentPms,
   compact = false,
+  allowBuild = true,
 }: {
   housekeepers: Housekeeper[];
   roomCount: number;
@@ -42,11 +43,13 @@ export function HkUploadForm({
   currentPms?: string | null;
   /** Dashboard layout: daily status update only, fewer extra panels. */
   compact?: boolean;
+  /** Front desk updates today’s status. Building the property stays with managers. */
+  allowBuild?: boolean;
 }) {
   const { t } = useI18n();
   const router = useRouter();
   const [mode, setMode] = useState<ImportMode>(
-    compact ? "update" : initialMode || (roomCount === 0 ? "build" : "update")
+    compact || !allowBuild ? "update" : initialMode || (roomCount === 0 ? "build" : "update")
   );
   const [reportPms, setReportPms] = useState(currentPms || "");
   const [file, setFile] = useState<File | null>(null);
@@ -160,7 +163,7 @@ export function HkUploadForm({
         {selectedPms?.reportHint && <p className="mt-2 text-xs font-medium">{selectedPms.reportHint}</p>}
       </div>
 
-      {!compact && (
+      {!compact && allowBuild && (
         <>
       <div className="grid gap-3 sm:grid-cols-2">
         <button
@@ -222,8 +225,13 @@ export function HkUploadForm({
           <>
             <p className="font-semibold">Updating statuses only</p>
             <p className="mt-1">
-              Unknown room numbers in the file are skipped — no extra rooms will be added. Need to add rooms? Switch
-              to <strong>Build property from report</strong>.
+              Unknown room numbers in the file are skipped — no extra rooms will be added.
+              {allowBuild ? (
+                <>
+                  {" "}
+                  Need to add rooms? Switch to <strong>Build property from report</strong>.
+                </>
+              ) : null}
             </p>
           </>
         )}
