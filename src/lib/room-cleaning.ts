@@ -9,7 +9,7 @@ import {
 import { prisma } from "@/lib/prisma";
 import { INSPECTION_CHECKLIST_ITEMS } from "@/lib/utils";
 import { resetRoomChecklist } from "@/lib/room-inventory";
-import { finishCleaningSession, recordTeamTotalSession } from "@/lib/cleaning-log";
+import { closeOpenRoomSessions, finishCleaningSession, recordTeamTotalSession } from "@/lib/cleaning-log";
 import { enqueuePortalMarkCleanWhenReady } from "@/lib/pms/clean-hold";
 import { isTeamAssigned, teamPartsComplete } from "@/lib/cleaning-style";
 import { loadAssignmentRooms, recordRoomAssignments } from "@/lib/room-assignment-log";
@@ -110,6 +110,10 @@ async function logClaimedAssignment(room: RoomWork, nextHousekeeperId: string | 
 
 async function finalizeRoomClean(room: RoomWork, actorId: string, actorIsStaff: boolean) {
   const claimingFinish = actorIsStaff && !isAwaitingInspection(room);
+  // Inspection approval happens after the clean. Do not add the wait to an open timer.
+  if (!isAwaitingInspection(room)) {
+    await closeOpenRoomSessions({ roomId: room.id, outcome: "CLEAN" });
+  }
   await closePendingInspections(room.id, "APPROVED");
   if (claimingFinish) {
     await logClaimedAssignment(room, claimHousekeeper(room, actorId, actorIsStaff));
@@ -136,6 +140,7 @@ async function finalizeRoomClean(room: RoomWork, actorId: string, actorIsStaff: 
 }
 
 async function finalizeRoomReadyToInspect(room: RoomWork, actorId: string, actorIsStaff: boolean) {
+  await closeOpenRoomSessions({ roomId: room.id, outcome: "READY_TO_INSPECT" });
   const inspectorId = await inspectorFor(room, actorId);
   const pending = await prisma.inspection.findFirst({
     where: { roomId: room.id, status: "PENDING" },
@@ -175,15 +180,19 @@ export async function markRoomClean(room: RoomWork, actorId: string, actorIsStaf
   if (claimingFinish) {
     await consumeSupplies(room.hotelId);
   }
-  await finishCleaningSession({
-    hotelId: room.hotelId,
-    roomId: room.id,
-    roomNumber: room.number,
-    housekeeperId: claimHousekeeper(room, actorId, actorIsStaff),
-    cleaningStartedAt: room.cleaningStartedAt,
-    outcome: "CLEAN",
-    taskRole: CleaningTaskRole.SOLO,
-  });
+  // Inspection approval only changes the room. The clean was already timed when
+  // the housekeeper or team sent it to inspection.
+  if (!isAwaitingInspection(room)) {
+    await finishCleaningSession({
+      hotelId: room.hotelId,
+      roomId: room.id,
+      roomNumber: room.number,
+      housekeeperId: claimHousekeeper(room, actorId, actorIsStaff),
+      cleaningStartedAt: room.cleaningStartedAt,
+      outcome: "CLEAN",
+      taskRole: CleaningTaskRole.SOLO,
+    });
+  }
   await finalizeRoomClean(room, actorId, actorIsStaff);
 }
 

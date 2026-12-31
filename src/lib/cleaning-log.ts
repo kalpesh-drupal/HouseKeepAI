@@ -195,6 +195,28 @@ export async function finishCleaningSession(input: {
   return durationSeconds;
 }
 
+/** Close beds, rest, or bathroom timers left open after the room was finished. */
+export async function closeOpenRoomSessions(input: {
+  roomId: string;
+  outcome: "CLEAN" | "READY_TO_INSPECT";
+}) {
+  const finishedAt = new Date();
+  const outcome = input.outcome === "CLEAN" ? CleaningOutcome.CLEAN : CleaningOutcome.READY_TO_INSPECT;
+  const open = await prisma.cleaningSession.findMany({
+    where: { roomId: input.roomId, finishedAt: null },
+  });
+  for (const session of open) {
+    const durationSeconds = Math.max(
+      0,
+      Math.round((finishedAt.getTime() - session.startedAt.getTime()) / 1000)
+    );
+    await prisma.cleaningSession.updateMany({
+      where: { id: session.id, finishedAt: null },
+      data: { finishedAt, durationSeconds, outcome },
+    });
+  }
+}
+
 /** Store the summed labor time for a finished team clean. */
 export async function recordTeamTotalSession(input: {
   hotelId: string;

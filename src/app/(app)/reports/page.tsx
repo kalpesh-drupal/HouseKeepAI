@@ -316,8 +316,8 @@ export default async function ReportsPage({
           value={data.roomCount}
           subtitle={data.statusCounts.map((item) => `${item.count} ${statusLabel(item.status, pmsProvider)}`).join(" · ") || "No rooms saved"}
         />
-        <StatCard title="Cleans finished" value={data.cleansFinished} subtitle="Marked clean or ready to inspect" variant="success" />
-        <StatCard title="Avg cleaning time" value={`${data.avgCleaningTime}m`} subtitle="Finished cleans in this period" />
+        <StatCard title="Cleans finished" value={data.cleansFinished} subtitle="One count per room. Inspection approval does not add another." variant="success" />
+        <StatCard title="Avg cleaning time" value={`${data.avgCleaningTime}m`} subtitle="Timed rooms only. Team total adds beds, rest, and bathroom." />
         <StatCard
           title="Inspection score"
           value={`${data.inspectionScores.avgScore}%`}
@@ -426,7 +426,7 @@ export default async function ReportsPage({
         <p className="mb-4 text-sm text-muted-foreground">
           Start cleaning and finish times (marked clean or ready to inspect) in the hotel timezone.
           Cart fill start and finish are listed here. Employee total time uses cart fill start through the last room finish.
-          Team cleans store beds, rest, and bathroom times separately, plus a room total that adds those times.
+          Team cleans list beds, rest, and bathroom separately. The room total adds those times, including a part that was started and left unfinished when the room was marked ready. A room marked ready in a few seconds is not used in the average. Marking the room clean after inspection does not add another room. Employee total time is first start through last finish, so it includes time between rooms.
           When assigned shows stayover, checked out, or vacant dirty from the time the room was given out.
           If the room was moved or dropped, Assigned to shows the first housekeeper and the new one.
           Filter by employee above to focus on one housekeeper.
